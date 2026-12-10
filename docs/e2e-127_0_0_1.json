@@ -1,203 +1,331 @@
 {
-  "rpc": "http://127.0.0.1:8899",
-  "program": "4LfFcKa64LYV1LkRz4AAedANypQfXz1qCgRn8TFJbPDD",
-  "vault": "DNis64icW9zzQ9uv6LBHMLaADyrKiauoq2d2Axghy1mA",
-  "structure": "BXMSS-12",
-  "recipient_sol": 0.06,
-  "steps": [
-    {
-      "label": "create_vault",
-      "ok": true,
-      "cu": 11655,
-      "tx_bytes": 399,
-      "fee": 5000,
-      "sig": "2EvVEae3YSAzrrVWBwTMwGVpkgF973z9fPSnBiRwC7BamaPWFUnwmNn6QwBYmfAFu5dbTh9z71ZvkSsNSbyEVChv"
-    },
-    {
-      "label": "deposit 0.5 SOL",
-      "ok": true,
-      "cu": 300,
-      "tx_bytes": 255,
-      "fee": 5000,
-      "sig": "26Bjw8fhxEqvsSkp6BPuofF9g24no5MR2oyigQdfKfnkERzAbamgjQWZstPkyS9XrVMBXPrSsG4wrJ82QDZmsuMg"
-    },
-    {
-      "label": "stateful #1: open_sig_buffer (reserve leaf 0)",
-      "ok": true,
-      "cu": 14602,
-      "tx_bytes": 459,
-      "fee": 10000,
-      "sig": "5VMCCF4iDzuVJLLu4Z1tEW9J9TDKXCYDpTyHYrjDFQCbkS2dZ4LPWBmf2KS6meQy1LPJDUxTcbf5uW1cVTNBt5rX"
-    },
-    {
-      "label": "stateful #1: write chunk @0 (725 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 985,
-      "fee": 5000,
-      "sig": "5QXX1uWnejtHT8o1WQ9ap9qvz4NGmc7AH6FSJPsPmaQacaXo33zc2pHJn75W29gULRys3HiqX5TqsUcgdxZfcPsA"
-    },
-    {
-      "label": "stateful #1: withdraw_sol 10000000 (sign 0.7 ms in WASM, 725 B sig)",
-      "ok": true,
-      "cu": 57321,
-      "tx_bytes": 325,
-      "fee": 5000,
-      "sig": "4ULDHipgr66W73ar9SLfbkXyiNn6UzyV6KuWqZ6RC7fFbNsfaXpvpnLMy3M6SLVSXJP4JPansv1PfbN16jVNxPGT"
-    },
-    {
-      "label": "stateful #2: open_sig_buffer (reserve leaf 1)",
-      "ok": true,
-      "cu": 14602,
-      "tx_bytes": 459,
-      "fee": 10000,
-      "sig": "f9Pytux95tUjEhUcaPUvBzcidH7mDV4rho5yDjqfdT29F8J5VBYdFvfMAEa9y4doVVdR92SNfkvZF9Jeayh63tf"
-    },
-    {
-      "label": "stateful #2: write chunk @0 (725 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 985,
-      "fee": 5000,
-      "sig": "3mLbxL7nzvWbj9RBzhoYyED1R78z961tuK3PsxWtNnYHbJDrg9rahfjxPemgUH9m16cgt2zL59CgCovAK6ynaTd8"
-    },
-    {
-      "label": "stateful #2: withdraw_sol 20000000 (sign 0.2 ms in WASM, 725 B sig)",
-      "ok": true,
-      "cu": 57306,
-      "tx_bytes": 325,
-      "fee": 5000,
-      "sig": "Nby8F2YAtFzQk31qCjdkT1Huvz74URffMUZ4fExYqsFwhsGDMzGjKRy6qt5czzQFhf6Ty8gmmYUQxZA1LN8gZmm"
-    },
-    {
-      "label": "stateless: open_sig_buffer",
-      "ok": true,
-      "cu": 14523,
-      "tx_bytes": 355,
-      "fee": 5000,
-      "sig": "5JZhvsb722h3o9YoxPpBufJeCzqbV59QfdFHco4h1tv3cfGQ8bzZ6bXq9hAd5jZ3d87JtySQbhriUuA6cceMkfsC"
-    },
-    {
-      "label": "stateless: write chunk @0 (900 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 1160,
-      "fee": 5000,
-      "sig": "66K3b9JuLphyeDUAsfgz1jk3teHa3Mi6tWMUw3Zrvh8UdKduBYGM23r8Kckbw8cu2o1gCoVEGdzgkqP52rVuczA8"
-    },
-    {
-      "label": "stateless: write chunk @900 (900 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 1160,
-      "fee": 5000,
-      "sig": "LaWDWFpfrNgPbneFqKAqBnWvJiKHU7n76eCzLGBdkwNeAJZRfNL9jFASi1HoVPxHPahSGr9n8Uo9PEVHTNc9o35"
-    },
-    {
-      "label": "stateless: write chunk @1800 (900 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 1160,
-      "fee": 5000,
-      "sig": "2BSmTcHjGZzExPxM8AVsz8hjumwLL4fY2PbCu7zz1YkrU851wjaTHivD8BCWDnJhEK5MAGAJXXRgBjdp2MPjFyYQ"
-    },
-    {
-      "label": "stateless: write chunk @2700 (900 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 1160,
-      "fee": 5000,
-      "sig": "4ra31ZBwG2dni3AfVdC3rESkaTCLJauCtW1J9bBgV6LUvYpGtZSuTM1EBPQ7FhwBN2C1GZ4nNy1sov3sz5jKXrxV"
-    },
-    {
-      "label": "stateless: write chunk @3600 (900 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 1160,
-      "fee": 5000,
-      "sig": "5yDS1Jj5mR8VqUGGGo1Gp4ogUujUDrpbuKMGPcnSBpZRBuKqMWNM7yia5sN97rgYCxwm3JGsS1BrA796LXYnDmpd"
-    },
-    {
-      "label": "stateless: write chunk @4500 (900 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 1160,
-      "fee": 5000,
-      "sig": "5wJe7Tjnw1eudqadJ2ReknuWKkiypKppo1uZg9FCRZjMEEaKqMXjq44gSjpUrsYfE99i7gNGys7NuoDixfdABNie"
-    },
-    {
-      "label": "stateless: write chunk @5400 (377 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 637,
-      "fee": 5000,
-      "sig": "t5gHEXDhQfHNiTu5qWJMdET7GZTHxUEJvAi6Ep2ZPuEjPUUkUwQoMbDVqvBn3BzWPmgn5jbsbPmBSWAJL8ZMwfD"
-    },
-    {
-      "label": "stateless: withdraw_sol 30000000 (sign 278.1 ms in WASM, 5777 B sig)",
-      "ok": true,
-      "cu": 298839,
-      "tx_bytes": 325,
-      "fee": 5000,
-      "sig": "2sAVuawUTKjyrZyfVLgcQGas8GQhYXARZgVsMbbgjTyCc1VJVeKNK4CTx2PdXXGUXZNxgAGfghJcN4aXiC8Ksggh"
-    },
-    {
-      "label": "ATTACK replay of stateful #1 signature: open_sig_buffer",
-      "ok": true,
-      "cu": 14523,
-      "tx_bytes": 355,
-      "fee": 5000,
-      "sig": "3cRMjrEirUVXm96yHxd6hAfuRJ7toAS1pQUpYibZg32mRFShhQnRGvsgkiUhXPcHf8xSZJfwLpqBtM9473nAyho6"
-    },
-    {
-      "label": "ATTACK replay of stateful #1 signature: write chunk @0 (725 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 985,
-      "fee": 5000,
-      "sig": "66oSJEnV1uTzD1wjfeyjNn8WyE5GzZA1ZTyChxBMbdVQPBoZviMpSAZjSusk2mMnuUKiJsg3vy9RUAifWn4kHDaA"
-    },
-    {
-      "label": "ATTACK replay of stateful #1 signature: withdraw_sol 10000000 (sign 0.0 ms in WASM, 725 B sig)",
-      "ok": false,
-      "err": "Program log: AnchorError thrown in src/lib.rs:220. Error Code: BadSignature. Error Number: 6010. Error Message: BadSignature."
-    },
-    {
-      "label": "ATTACK replay of stateful #1 signature: close_sig_buffer (cleanup)",
-      "ok": true,
-      "cu": 1493,
-      "tx_bytes": 251,
-      "fee": 5000,
-      "sig": "szN67G6tM5Frovo2XnqaXrC3VRrWBUTEh5eW45XAy3vmuj4U1V6VJt1t7GQP6SiGzy5cbWDhFRbwrvzVmdakVbc"
-    },
-    {
-      "label": "ATTACK tampered signature: open_sig_buffer (reserve leaf 2)",
-      "ok": true,
-      "cu": 14602,
-      "tx_bytes": 459,
-      "fee": 10000,
-      "sig": "3iAVwapGqH31LVzhRMLg49zdnydfDR7yoVbNzNnyfGrC7ynZqajmAioqamvurJKDoch93qYKFJLd2hTPRt2CrkZ1"
-    },
-    {
-      "label": "ATTACK tampered signature: write chunk @0 (725 B)",
-      "ok": true,
-      "cu": 1960,
-      "tx_bytes": 985,
-      "fee": 5000,
-      "sig": "FQESdZB6NeL192pSVsJqCakajFLs6q4zUKng6u6t4LYFvv9Fq8ygBDqwnMkb11G2aDjWn3G26eHY5g3yzWhafWM"
-    },
-    {
-      "label": "ATTACK tampered signature: withdraw_sol 40000000 (sign 0.1 ms in WASM, 725 B sig)",
-      "ok": false,
-      "err": "Program log: AnchorError thrown in src/lib.rs:220. Error Code: BadSignature. Error Number: 6010. Error Message: BadSignature."
-    },
-    {
-      "label": "ATTACK tampered signature: close_sig_buffer (cleanup)",
-      "ok": true,
-      "cu": 1493,
-      "tx_bytes": 251,
-      "fee": 5000,
-      "sig": "346x4PQzR4JZMQYUVw6Px4igHzS3zQANgvuZE9HwW6SKaKF1bjCMRXAFkgv4hmKyYD4mfKr3LsjgxHboUvHfCYHn"
-    }
-  ]
+ "rpc": "127.0.0.1:8899",
+ "program": "HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT",
+ "vault": "5FNBLGmKJJwbpDsgZ9h9ARD6HSdxuEV5fuHDNTw6wsaA",
+ "steps": [
+  {
+   "label": "fund CWND",
+   "ok": true,
+   "cu": 300,
+   "tx_bytes": 255,
+   "fee": 5000,
+   "sig": "2DDYLsdjA93nM3qLRWktwZqhLDws1DYP87Q4SF9osr6SCE1cwEg6SqzPkHR3xQ5E8PiYbdXEKVU9LD8kdbGwvumr"
+  },
+  {
+   "label": "fund 3B2x",
+   "ok": true,
+   "cu": 300,
+   "tx_bytes": 255,
+   "fee": 5000,
+   "sig": "5nCGcEuwYtWXiev9p4U45jkRdoFJtsGLUkZNvCSRkV644AcfNwVjSibqqzDnAAYeeJ64YdnwVpNuvBRgGwbfySPg"
+  },
+  {
+   "label": "fund 2LMM",
+   "ok": true,
+   "cu": 300,
+   "tx_bytes": 255,
+   "fee": 5000,
+   "sig": "BogFYXRuhVxgWsz6SsZA4gdJBH9ZnH6TyMn4128U5MrVfWHgpjZCsKkUG4D2PSaciSFQEZtfCY8R8S1x7DWztCX"
+  },
+  {
+   "label": "init_config",
+   "ok": true,
+   "cu": 6587,
+   "tx_bytes": 373,
+   "fee": 5000,
+   "sig": "4u4Bj9hKRdscTyozhmb2NvddihQh6YfNfofiX2VUg4ezGLNcfZt1Nvhwwb1WvRNPg4m7gk4De9AYFtTJan5SsMMQ"
+  },
+  {
+   "label": "create_vault",
+   "ok": true,
+   "cu": 3940,
+   "tx_bytes": 393,
+   "fee": 5000,
+   "sig": "2w5A1KksVi5yJffihUbcNbENnsQZbPzL4iWCbmawcCoDfSyZ9w3f3nxQCqzXrTHF4q1z1LDcsgo3q5CCXTWgKMFq"
+  },
+  {
+   "label": "deposit 0.5 SOL (from any wallet)",
+   "ok": true,
+   "cu": 300,
+   "tx_bytes": 255,
+   "fee": 5000,
+   "sig": "SR7W4tnfr66QjZ2qQs7U1eyzoKpzTSEk8Gg7DgoT46jGiD3mNZLWzFzpQVYXAVQvf2LbsDn1A5VcMrL5mURXnah"
+  },
+  {
+   "label": "fund 36VZ",
+   "ok": true,
+   "cu": 300,
+   "tx_bytes": 255,
+   "fee": 5000,
+   "sig": "2zFu4e4bikqEtN113Jp2HC9Ru5JHZgeomGLAyPboSnyZ4mEwj4JG81k3Bjao3aFNH7ydnmejT6os4kBKKUqrcgZ9"
+  },
+  {
+   "label": "withdraw 0.05 SOL stateful: open (burn leaf 0)",
+   "ok": true,
+   "cu": 5429,
+   "tx_bytes": 452,
+   "fee": 10000,
+   "sig": "4AFkQg4uE4wFvKZGkZ6LgMVJBNH3DUHR7TGWE56jbNaAeaWCfuQeXBz2tp5JyEEuNge9e63fv915Zm62Jsr7pmx3"
+  },
+  {
+   "label": "withdraw 0.05 SOL stateful: 725 B sig (signed in 1 ms)",
+   "ok": true,
+   "cu": 50968,
+   "tx_bytes": 1054,
+   "fee": 5000,
+   "sig": "4YMjUz2dCWsSP2atRNtg2aSeLebpKwt7ScrhvdVSNnLfMd1JZAYTtSLH8vDFWoRbcMjzF4qf16aeZhsv4Jfebrza"
+  },
+  {
+   "label": "withdraw 0.01 SOL stateless: open",
+   "ok": true,
+   "cu": 5316,
+   "tx_bytes": 355,
+   "fee": 5000,
+   "sig": "2fsYpUuoL8Hi2MWS36LUwS95muHNsQSyJaZ9WKrkwidETDy1TUQkpYVGFtsVFzpbJLkfDm5phxrsuu5UGeEHABQa"
+  },
+  {
+   "label": "withdraw 0.01 SOL stateless: upload chunk",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "4voLdex6CFuBhA7quj7UEZdiawTKYoDRoWpxXYWBPsrFC2z5aPBt8buGWHVeXuZHzeHSwi2qbTEZkSEBJH4P2YN5"
+  },
+  {
+   "label": "withdraw 0.01 SOL stateless: upload chunk",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "3rweE5qLyur5rw1h756TeztW4gDgX3eqMEvV8jLfL9LVY5W3baLntqmWKgrBW1VVEzx75KeEGZVFk2k5jc7ZoA5e"
+  },
+  {
+   "label": "withdraw 0.01 SOL stateless: upload chunk",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "kxkSwCHogr7qP4ECQEjapWBFKxhd8rte7SiqFpEr9UHjd6ijWLCFvCycy5rJKBgt5vb6WYY53BLLN7VtT1Fzjdi"
+  },
+  {
+   "label": "withdraw 0.01 SOL stateless: upload chunk",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "211Ap6ZjaYRzsyG2oGEApGrEkH7VMDYfiSvLqaN4wND5CfdPGUt1SvsXhBX3PvDs9eKhj8Y989Z6MRntm1b5mghb"
+  },
+  {
+   "label": "withdraw 0.01 SOL stateless: upload chunk",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "2xgm56a2Q4npaxLyQyT87pAUiGedHYaifxHpFiok7jSH19ZWQkyZbWEmSsx8BeVtj989ABJihNPyPBfwoyogwQ69"
+  },
+  {
+   "label": "withdraw 0.01 SOL stateless: upload chunk",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "5GkLBZP8Rx7SFTLzvsa9DUFLZcxZgWrRUHsk8AZxbU2Xn9pFBAdgiG3D8L9qKW5HwktFZnCpB3guWtHnuV8xFp2t"
+  },
+  {
+   "label": "withdraw 0.01 SOL stateless: 5777 B sig (signed in 262 ms)",
+   "ok": true,
+   "cu": 306258,
+   "tx_bytes": 706,
+   "fee": 5000,
+   "sig": "FTG7okvkiK4XheDxWxXqmqV1R6su3DrxjzpMfSFpNjeCGnviA53M8tXRwbZ3E4bFG22XrokWXAn1dfknrKdHC8k"
+  },
+  {
+   "label": "replay: open",
+   "ok": true,
+   "cu": 5316,
+   "tx_bytes": 355,
+   "fee": 5000,
+   "sig": "5uP3fVYxFBZrg8S9Bk8MxP22Yfh7XP4HW4cnrP8K5kX6vSgmkgQgNENtE3uAq3zrtsa4hQUWNiYk5eAamjXVYbBZ"
+  },
+  {
+   "label": "replay: upload",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "2HvMgdE4S3L5ia5PBQU74JvQGWsauaXYLxR2foiiJeXanfJg6ydDxcQBVxq3DeeDorDqYWoNhYvyAujSB4k5HxNi"
+  },
+  {
+   "label": "replay: upload",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "4jMqd559gtsscBCD2AwJztY4QcrprFYfH9ar29S79zV9vham2bXSp2Nc8PRw7qy8es9DpMTzbENNCrVYeZe6YTop"
+  },
+  {
+   "label": "replay: upload",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "2RNpRVorvcryVT2zYUQ9PYfcj9zj7Y4gF6Pvy5yXjAjDLasVNZSetfeCAYSSE8eX49QYieGk3rbow7VwXJaMF8g"
+  },
+  {
+   "label": "replay: upload",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "4eXJ2Rk7WFfZzr9PX5fRLGjb29pXryjJXs1WLjXnBmNgipeqqazjE8RGQgMjK5vkEssa4ejLsdnhM8ug1tFjcX1q"
+  },
+  {
+   "label": "replay: upload",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "mHBLETbtJyTxbWZe63Lb2gncuKR1qiyjMUajm78hqHGtfk1pFLkFCd92btcfHDz6RgiMUGyBWBNDh1QEEFuDCDa"
+  },
+  {
+   "label": "replay: upload",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 1149,
+   "fee": 5000,
+   "sig": "2MWUrpDSJN9TvZKX7WzXkaQeBsRMDzA46tF94c6HTjrBBBB69Uw9x8kx5eeo5uS9PZL9P7gf77EEUJe885geFyHg"
+  },
+  {
+   "label": "replay: upload",
+   "ok": true,
+   "cu": 378,
+   "tx_bytes": 626,
+   "fee": 5000,
+   "sig": "35rCF4vL5gCiPqfZzCQyQf18fdZCEPSWRrHE7Tww78ULszNYtBj26nFjAyzGUf7xDfKGmiYJyiQMZkuzAmfF29tN"
+  },
+  {
+   "label": "replay old signature",
+   "ok": true,
+   "rejected": "Signed message does not match this action"
+  },
+  {
+   "label": "replay: close buffer",
+   "ok": true,
+   "cu": 348,
+   "tx_bytes": 244,
+   "fee": 5000,
+   "sig": "4NESeiAXNZLz8burigXrojnFistSg2CnFxEVMjELFeVFFjcTx35WrywqAz5rhnK34Rtc95KfRKGVgsETkPa2KPim"
+  },
+  {
+   "label": "create session key: open (burn leaf 1)",
+   "ok": true,
+   "cu": 5429,
+   "tx_bytes": 452,
+   "fee": 10000,
+   "sig": "4YbgLWuvBDQhATKBFCPQNww1wZz7vFfnd32reZtNobZfeP4ZXRGRw542rMF1ttwmbD2sxt1Y7CLekdEZuMuWZ6Xr"
+  },
+  {
+   "label": "create session key: 725 B sig (signed in 0 ms)",
+   "ok": true,
+   "cu": 55888,
+   "tx_bytes": 1140,
+   "fee": 5000,
+   "sig": "55WYdGKLyYvXvXPxnCm9QuYV2UYKWYb1XZbP6Buhv337oMKK6KXtNqiWkHXU8ihjv28dtD2ZRjjXuvUgUifbp6V5"
+  },
+  {
+   "label": "setup: mint",
+   "ok": true,
+   "cu": 502,
+   "tx_bytes": 430,
+   "fee": 10000,
+   "sig": "29h6xwd1ZC6iqDJ2b9emJmauZa1K8WfDeTZ9HkL1dARSNr23q621EpyC7sj1dfKLStxy12qVxTJFpGbxLDdqGzxs"
+  },
+  {
+   "label": "setup: pool + vault token accounts",
+   "ok": true,
+   "cu": 1295,
+   "tx_bytes": 875,
+   "fee": 20000,
+   "sig": "4dcZYvuEu45MrLpbTzQ3kE383HwJ6Ksiv9DbmrN3tgEvCUzNmbqtEUm9sKiusSokJg8o1jZ115iDURpTfLXxd5Nn"
+  },
+  {
+   "label": "setup: fill pool",
+   "ok": true,
+   "cu": 270,
+   "tx_bytes": 285,
+   "fee": 5000,
+   "sig": "5U11qMpE3nuThMi8nJwf7sKmdNV1PqCptD51U9gy8P6CtUMFdLiJC88eCjMmBUfWrbNQyjpUPiLq9FxH3fbmjnjS"
+  },
+  {
+   "label": "swap BUY 0.1 SOL (session key signs, relayer pays)",
+   "ok": true,
+   "cu": 17109,
+   "tx_bytes": 831,
+   "fee": 10000,
+   "sig": "2Q6rk9BBvkUqtxq923qPYrYK77hrVdib43QJobo9ovhtG2z8tFogUezxwZjceARJZ6ikvZ2TnW8UZCvpZTjJAG49"
+  },
+  {
+   "label": "swap BUY over per-trade limit",
+   "ok": true,
+   "rejected": "Over the per-trade limit"
+  },
+  {
+   "label": "swap SELL 400k tokens",
+   "ok": true,
+   "cu": 15542,
+   "tx_bytes": 831,
+   "fee": 10000,
+   "sig": "oJc88Qy8rQhFgT49DqtJx8HzhzCESxpXWdXibNoDUWiteKVuyPom3G7Qit7yCnbnnZ3go8ZUMkXibsciF6tYqTy"
+  },
+  {
+   "label": "admin: pause",
+   "ok": true,
+   "cu": 308,
+   "tx_bytes": 277,
+   "fee": 5000,
+   "sig": "vFvUYC1zcqhrd5ercNJSg1RhM1HKDsFL4Rqa1vY88zmNPA1DXua5EWkDYC1KxTt6eYYaMtnFei6V9dvZ7PpD6FM"
+  },
+  {
+   "label": "swap while paused",
+   "ok": true,
+   "rejected": "Trading is paused"
+  },
+  {
+   "label": "withdraw while paused: open (burn leaf 2)",
+   "ok": true,
+   "cu": 5429,
+   "tx_bytes": 452,
+   "fee": 10000,
+   "sig": "38UwCdviiLT5HiB4s4NxRhZQtsJBkbNwiCnPGqy8SGWLagJpBnZiXFHzW24xa1h1M5SzmB73qSnJURaC1YZ11fNg"
+  },
+  {
+   "label": "withdraw while paused: 725 B sig (signed in 0 ms)",
+   "ok": true,
+   "cu": 50974,
+   "tx_bytes": 1054,
+   "fee": 5000,
+   "sig": "5M1Pb2wefKHQ1fsDn46NvP6uKSnCasNWbvsWySDraKGnk7CVRwByFnuwTafJW7XPUJQxHNPmdrDyCxndUTGP1jZe"
+  },
+  {
+   "label": "admin: unpause",
+   "ok": true,
+   "cu": 309,
+   "tx_bytes": 277,
+   "fee": 5000,
+   "sig": "3YDynNs93f6CQ21RotT3zPxby1fgbs6NjfA64KBj9yBeTfcJ9pbEgspqGrhmkpFtqLavZadR3wbJLqyU8akzkeXS"
+  },
+  {
+   "label": "guardian revokes the session key",
+   "ok": true,
+   "cu": 520,
+   "tx_bytes": 374,
+   "fee": 10000,
+   "sig": "3di3KtfUoo9ZaBQkPDYsUjsXuBF1ewor3rVuZieMMvVy85LbTc7k2oZfL9y4uENsjWP5eqjZGC2wsjyLmiaSohN3"
+  },
+  {
+   "label": "swap with revoked key",
+   "ok": true,
+   "rejected": "Bad account"
+  }
+ ]
 }
