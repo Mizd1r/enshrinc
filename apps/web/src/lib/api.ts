@@ -1,0 +1,114 @@
+// Thin client over the documented internal API (docs/api). Every type here mirrors openapi.json.
+export const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") || "https://api.enshrinc.com";
+
+export interface Tier { id: string; name: string; minUsd: number; maxSessionKeys: number; feeBps: number; features: Record<string, boolean> }
+export interface Config {
+  programId: string; relayer: string; network: string; version: string;
+  token: { ca: string | null; symbol: string; priceUsd: number | null }; beta: boolean; tiers: Tier[];
+  routes: { jupiter: boolean; pumpfun: boolean; pumpswap: boolean }; pause: { trading: boolean; deposits: boolean }; features: Record<string, unknown>;
+}
+export interface VaultRef { address: string; pubkey: string; guardian: string; depth: number; createdAt: string }
+export interface Me {
+  user: { id: number; wallet: string | null; wallets: string[] };
+  vaults: VaultRef[];
+  tier: { tier: Tier; beta: boolean; priceUsd: number | null; holdings: { amount: string; decimals: number; usd: number } | null; next: { tier: Tier; usdMissing: number } | null };
+}
+export interface VaultInfo { address: string; nonce: string; nextLeaf: string; statefulLeft: number; depth: number; shape: number; pubkey: string; guardian: string; lamports: string; spendableLamports: string; rentReserveLamports: string }
+export interface TokenBalance { mint: string; amount: string; decimals: number; uiAmount: number; tokenProgram: string; accounts: string[]; symbol: string | null; name: string | null; icon: string | null; priceUsd: number | null; usd: number | null }
+export interface Balances { vault: VaultInfo; totalUsd: number; sol: { lamports: string; priceUsd: number | null; usd: number | null }; tokens: TokenBalance[] }
+export interface RulesJson { mode: "any" | "allowlist"; routes: number; maxSlippageBps: number; perTradeLamports: string; dailyLamports: string; expiresAt: number; mints: string[] }
+export interface Session { address: string; key: string; rules: RulesJson; expired: boolean; dailyLeftLamports: string; spentTodayLamports: string; volumeLamports: string; trades: number }
+export interface HistoryEvent { id: number; kind: string; ok: boolean; signature: string; mint: string | null; amount: string | null; solAmount: string | null; side: string | null; fee: string | null; sessionKey: string | null; counterparty: string | null; error: string | null; slot: number | null; time: string }
+export interface Position { mint: string; symbol: string | null; icon: string | null; decimals: number; amount: string; trades: number; costBasisLamports: number; valueLamports: number | null; realizedPnlLamports: number; unrealizedPnlLamports: number | null; feesLamports: number }
+export interface TokenInfo {
+  mint: string; name: string; symbol: string; decimals: number; icon: string | null; tokenProgram: string | null; priceUsd: number | null; mcapUsd: number | null;
+  liquidityUsd: number | null; stage: "bonding_curve" | "graduated" | "amm" | "unknown"; launchpad: string | null; verified: boolean; priceChange24h: number | null;
+  links: { website: string | null; twitter: string | null; telegram: string | null };
+}
+export type Candle = [number, number, number, number, number, number];
+export interface TxToSign { id: string; message: string; signers: string[] }
+export type ActionJson =
+  | { kind: "withdraw_sol"; to: string; amount: string }
+  | { kind: "withdraw_spl"; mint: string; to: string; amount: string; tokenProgram?: string }
+  | { kind: "create_session" | "update_session"; key: string; rules: RulesJson }
+  | { kind: "revoke_session"; key: string };
+export interface Prepared { id: string; nonce: string; leaf: string | null; mode: "stateful" | "stateless"; message: string; domain: string }
+export interface Quote { side: string; mint: string; inAmount: string; outAmount: string; minOut: string; priceImpactPct: number; route: string[]; feeBps: number; platformFeeLamports: string; expiresInSec: number }
+
+export class ApiError extends Error {
+  status: number; code: string; rule?: string; details: Record<string, unknown>;
+  constructor(status: number, body: any) {
+    super(typeof body?.message === "string" ? body.message : `HTTP ${status}`);
+    this.status = status; this.code = body?.error ?? "error"; this.rule = body?.rule; this.details = body ?? {};
+  }
+}
+
+export type TokenGetter = () => Promise<string | null>;
+let authHeader: () => Promise<string | null> = async () => null;
+export function setAuth(f: () => Promise<string | null>) { authHeader = f; }
+
+async function call<T>(method: "GET" | "POST", path: string, body?: unknown, opts: { auth?: boolean; signal?: AbortSignal } = {}): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (opts.auth !== false) { const h = await authHeader(); if (h) headers.authorization = h; }
+  if (body !== undefined) headers["content-type"] = "application/json";
+  let r: Response;
+  try {
+    r = await fetch(API_URL + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: opts.signal });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError(0, { error: "network", message: "Cannot reach Enshrinc. Check your connection and try again." });
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError(r.status, j);
+  return j as T;
+}
+const q = (o: Record<string, string | number | undefined>) => {
+  const s = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
+  return s ? `?${s}` : "";
+};
+
+export const api = {
+  config: () => call<Config>("GET", "/v1/config", undefined, { auth: false }),
+  me: (fresh = false) => call<Me>("GET", `/v1/me${fresh ? "?fresh=1" : ""}`),
+  createVault: (pubkey: string, guardian?: string) => call<{ address: string; created: boolean; signature?: string }>("POST", "/v1/vaults", { pubkey, ...(guardian ? { guardian } : {}) }),
+  vault: (a: string) => call<VaultInfo>("GET", `/v1/vaults/${a}`),
+  balances: (a: string) => call<Balances>("GET", `/v1/vaults/${a}/balances`),
+  sessions: (a: string) => call<{ items: Session[] }>("GET", `/v1/vaults/${a}/sessions`),
+  history: (a: string, o: { before?: number; limit?: number; kind?: string } = {}) => call<{ items: HistoryEvent[]; next: number | null }>("GET", `/v1/vaults/${a}/history${q(o)}`),
+  positions: (a: string) => call<{ positions: Position[] }>("GET", `/v1/vaults/${a}/positions`),
+  prepare: (vault: string, action: ActionJson, mode?: "stateful" | "stateless", minLeaf?: bigint) =>
+    call<Prepared>("POST", "/v1/actions/prepare", { vault, action, ...(mode ? { mode } : {}), ...(minLeaf !== undefined && !mode ? { minLeaf: minLeaf.toString() } : {}) }),
+  execute: (id: string, signature: string) => call<{ status: "done" | "needs_guardian"; tx?: TxToSign; signature?: string }>("POST", "/v1/actions/execute", { id, signature }),
+  revokeGuardian: (vault: string, key: string) => call<{ tx: TxToSign }>("POST", "/v1/sessions/revoke-guardian", { vault, key }),
+  submit: (id: string, body: { signatures?: Record<string, string>; signedTx?: string }) => call<{ signature: string }>("POST", `/v1/tx/${id}/submit`, body),
+  quote: (b: { vault: string; sessionKey: string; mint: string; side: "buy" | "sell"; amount: string; slippageBps: number }) => call<{ tx: TxToSign; quote: Quote }>("POST", "/v1/swap/quote", b),
+  token: (mint: string, signal?: AbortSignal) => call<TokenInfo>("GET", `/v1/tokens/${mint}`, undefined, { auth: false, signal }),
+  search: (s: string, signal?: AbortSignal) => call<{ items: TokenInfo[] }>("GET", `/v1/tokens/search${q({ q: s })}`, undefined, { auth: false, signal }),
+  chart: (mint: string, range: string, signal?: AbortSignal) => call<{ pool: string | null; candles: Candle[] }>("GET", `/v1/tokens/${mint}/chart${q({ range })}`, undefined, { auth: false, signal }),
+  prices: (mints: string[]) => call<{ prices: Record<string, number> }>("GET", `/v1/prices${q({ mints: mints.join(",") })}`, undefined, { auth: false }),
+  tokenBuy: (lamports: string, slippageBps?: number) => call<{ transaction: string; outAmount: string; priceImpactPct: number }>("POST", "/v1/token/buy", { lamports, ...(slippageBps ? { slippageBps } : {}) }),
+  tokenSend: (signedTx: string) => call<{ signature: string }>("POST", "/v1/token/send", { signedTx }),
+};
+
+/** Human text for any API failure, with the rule name when a session key rule blocked a trade. */
+export const RULE_TEXT: Record<string, string> = {
+  per_trade_limit: "Above this key's per-trade limit",
+  daily_limit: "Above what is left of this key's daily limit",
+  token_not_allowed: "This token is not on the key's allowed list",
+  slippage: "Slippage is above the key's maximum",
+  expired: "This session key has expired",
+  route_not_allowed: "This route (pump.fun / PumpSwap / Jupiter) is not allowed for this key",
+  price_impact: "Price impact is too high for this key's slippage rule",
+};
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.code === "rule_violation" && e.rule) return `Blocked by key rule: ${RULE_TEXT[e.rule] ?? e.rule}. ${e.message}`;
+    if (e.code === "tier_limit") return `${e.message} Hold more $ENSHRINC to unlock more keys, or revoke a key.`;
+    if (e.code === "paused") return `${e.message} Withdrawals with your SHRINCS key are never paused.`;
+    if (e.code === "unauthorized") return "Your login expired. Log in again.";
+    return e.message;
+  }
+  const m = String((e as Error)?.message ?? e);
+  if (/rejected|denied|cancel/i.test(m)) return "Cancelled in the wallet.";
+  return m.split("\n")[0].slice(0, 240);
+}

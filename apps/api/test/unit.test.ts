@@ -8,6 +8,7 @@ import { cleanText, cleanUrl, toTokenInfo } from "../src/market.ts";
 import { classify } from "../src/indexer.ts";
 import { memoryKV } from "../src/kv.ts";
 import { Relay } from "../src/chain.ts";
+import { tokenChart } from "../src/chart.ts";
 import { Enshrinc, ata, actionMessage, actionFromJson, ACTION, IX, WSOL_MINT, u64, cat } from "../../../packages/enshrinc-sdk/src/index.ts";
 
 const PID = "HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT";
@@ -148,4 +149,21 @@ test("relay co-sign: only the exact parked bytes with valid outside signatures g
   assert.throws(() => r.cosign(p, { signedTx: Buffer.from(ot.serialize()).toString("base64") }), /does not match/);
   assert.throws(() => r.cosign(p, { signatures: { [guardian.publicKey.toBase58()]: bs58.encode(ot.signatures[1]) } }), /invalid signature/);
   assert.throws(() => r.cosign(p, {}), /required/);
+});
+
+test("chart: deepest pool, numeric candles only, oldest first, cached", async () => {
+  const mint = Keypair.generate().publicKey.toBase58(), deep = Keypair.generate().publicKey.toBase58(), thin = Keypair.generate().publicKey.toBase58();
+  const calls: string[] = [];
+  const f = (async (url: string) => {
+    calls.push(url);
+    if (url.includes("/pools?")) return new Response(JSON.stringify({ data: [{ attributes: { address: thin, reserve_in_usd: "10" } }, { attributes: { address: deep, reserve_in_usd: "5000" } }, { attributes: { address: "<script>", reserve_in_usd: "9e9" } }] }));
+    return new Response(JSON.stringify({ data: { attributes: { ohlcv_list: [[200, 2, 3, 1, 2.5, 10], [100, 1, 2, 0.5, 1.5, 5], [300, "x", 1, 1, 1, 1], [400, 1, 1, 1]] } } }));
+  }) as unknown as typeof fetch;
+  const kv = memoryKV();
+  const r = await tokenChart(kv, mint, "24h", f);
+  assert.equal(r.pool, deep);
+  assert.deepEqual(r.candles.map((c) => c[0]), [100, 200]);
+  assert.ok(calls[1].includes(`/pools/${deep}/ohlcv/minute?aggregate=15`) && calls[1].includes(`token=${mint}`));
+  await tokenChart(kv, mint, "24h", f);
+  assert.equal(calls.length, 2, "second call served from cache");
 });

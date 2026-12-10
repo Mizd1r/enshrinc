@@ -19,3 +19,11 @@ secrets*
 id.json
 docs/github/render_assets.py
 docs/github/poster-refs.md
+
+# web app: public build settings are committed (no secrets), build output is not
+!apps/web/.env
+!apps/web/.env.localnet
+apps/web/dist/
+apps/web/public/shrincs.wasm
+apps/web/test-results/
+apps/web/dist-localnet/

@@ -884,6 +884,332 @@
         }
       }
     },
+    "/v1/tokens/{mint}/chart": {
+      "get": {
+        "summary": "Price chart (USD candles of the deepest pool)",
+        "tags": [
+          "public"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1h",
+                "6h",
+                "24h",
+                "7d"
+              ]
+            },
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "description": "time range"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"
+            },
+            "in": "path",
+            "name": "mint",
+            "required": true,
+            "description": "base58 address"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pool": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "candles": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        }
+                      },
+                      "description": "[unix time, open, high, low, close, volume USD], oldest first"
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/prices": {
       "get": {
         "summary": "USD prices",
@@ -4108,6 +4434,11 @@
                       "stateful",
                       "stateless"
                     ]
+                  },
+                  "minLeaf": {
+                    "type": "string",
+                    "description": "lowest stateful slot to use: pass (highest slot this device ever signed) + 1, so a slot is never signed twice",
+                    "pattern": "^[0-9]{1,20}$"
                   }
                 },
                 "required": [
@@ -5912,6 +6243,320 @@
                     },
                     "priceImpactPct": {
                       "type": "number"
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "machine code: bad_request | unauthorized | forbidden | not_found | limit | rule_violation | tier_limit | paused | tx_rejected | tx_failed | stale | quote_expired | no_route | ..."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "human readable"
+                    },
+                    "rule": {
+                      "type": "string",
+                      "description": "for rule_violation: per_trade_limit | daily_limit | token_not_allowed | slippage | expired | route_not_allowed | price_impact"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/token/send": {
+      "post": {
+        "summary": "Broadcast the $ENSHRINC buy signed by the Privy wallet",
+        "tags": [
+          "token"
+        ],
+        "description": "The transaction from POST /v1/token/buy after the Privy wallet signed it. Only transactions paid by your own Privy wallet are relayed; the relayer signs nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signedTx": {
+                    "type": "string",
+                    "description": "base64 VersionedTransaction"
+                  }
+                },
+                "required": [
+                  "signedTx"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "privy": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "signature": {
+                      "type": "string"
                     }
                   },
                   "required": [],

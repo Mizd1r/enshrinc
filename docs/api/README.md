@@ -28,7 +28,9 @@ signature-slot reservations and can revoke session keys. It cannot withdraw. Tie
 **New device.** Enter the 24 words, derive the public key, then `POST /v1/vaults { pubkey }`. This links the existing vault (`created: false`).
 
 **Owner action** (withdraw SOL/SPL, create/update/revoke a session key):
-1. `POST /v1/actions/prepare { vault, action }` returns `{ id, nonce, leaf, mode }`.
+1. `POST /v1/actions/prepare { vault, action, minLeaf? }` returns `{ id, nonce, leaf, mode }`. Pass `minLeaf` = (highest
+   stateful slot this device ever signed) + 1: a slot is then never signed twice, even if an earlier action never landed
+   (the program accepts any slot at or above its counter). Check the vault's `next_leaf` on chain yourself, not only here.
 2. Sign in the browser: `shrincs.sign(actionMessage(...), DOMAIN, sk, leaf)` (`leaf = null` means stateless).
 3. `POST /v1/actions/execute { id, signature }`. The server verifies the signature off-chain first.
    - `status: "done"` (stateless): the response includes `signature`.
@@ -43,11 +45,19 @@ Revoke with SHRINCS (`revoke_session`) or with the Privy wallet (`POST /v1/sessi
 Sign `tx.message` with the session key, then `POST /v1/tx/{id}/submit` within `quote.expiresInSec`. The relayer pays the network fee and
 the platform fee (`quote.feeBps`, set by tier) goes to the treasury on chain.
 
+**Before any key signs a server-built transaction**, decode it and check it: fee payer = relayer, your key is a read-only
+signer, only the expected program instruction (slot reservation for *your* message hash and slot, one revoke, or one swap
+with the amount and `minOut` you were quoted). `apps/web/src/lib/txcheck.ts` is the reference implementation.
+
+**Token card.** `GET /v1/tokens/{mint}` (price, market cap, liquidity, stage, links) and `GET /v1/tokens/{mint}/chart?range=1h|6h|24h|7d`
+(USD candles `[time, open, high, low, close, volume]` of the deepest pool, oldest first; empty when there is no pool yet).
+
 **Balances and history.** `GET /v1/vaults/{vault}/balances` returns SOL, tokens and USD. `/history` lists deposits, withdrawals, trades
 (per key), key changes and rejected txs, with a cursor. `/positions` gives average cost and PnL in SOL.
 
 **$ENSHRINC tier.** `GET /v1/me` → `tier`. If `/v1/config` has `token.ca`: call `POST /v1/token/buy { lamports }`, which returns a transaction
-for the Privy wallet to sign and send. After that, `GET /v1/me?fresh=1` shows the new tier at once. If there is no CA, the app is in
+for the Privy wallet to sign; broadcast it with `POST /v1/token/send { signedTx }` (only transactions paid by your own Privy wallet
+are accepted; the relayer signs nothing). After that, `GET /v1/me?fresh=1` shows the new tier at once. If there is no CA, the app is in
 beta mode and the tier is set by the admin.
 
 ## Errors
@@ -75,5 +85,6 @@ the relayer's daily budget (net lamports out, since refunded rent counts back), 
 ## Tests
 
 - `npm test -w @enshrinc/api`: unit tests (rounding vs the program's slippage rule, wSOL substitution, tiers, metadata cleaning, indexer, co-signing).
+- `bash scripts/web-localnet.sh --e2e`: the web app in a real browser (desktop + phone) against the same localnet stack.
 - `bash scripts/api-localnet.sh`: every flow above over HTTP against the real program on a local validator (mock router at the Jupiter address).
 - `node apps/api/test/jupiter-dryrun.ts <mainnet-rpc>`: builds real Jupiter session swaps (buy/sell) and checks size and accounts. Sends nothing.

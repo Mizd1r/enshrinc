@@ -1,0 +1,107 @@
+// Unit tests for the browser-side security logic: key sealing, transaction checks before
+// signing, amount math. `npm test -w @enshrinc/web`
+import { describe, it, expect } from "vitest";
+import { Keypair, PublicKey, TransactionMessage, ComputeBudgetProgram, SystemProgram } from "@solana/web3.js";
+import { Enshrinc, ROUTE, sha, createAtaIdempotent, WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
+import { seal, open, WrongPassword, b64 } from "../src/lib/keystore.ts";
+import { checkLeafReservation, checkGuardianRevoke, checkSwap, TxCheckError } from "../src/lib/txcheck.ts";
+import { unsignedTx } from "../src/lib/actions.ts";
+import { toBase, fromBase, isAddress } from "../src/lib/format.ts";
+
+const FAST = { m: 1024, t: 1, p: 1 };
+const P = new Enshrinc(new PublicKey("HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT"));
+const relayer = Keypair.generate().publicKey, guardian = Keypair.generate().publicKey, vault = Keypair.generate().publicKey;
+const msgB64 = (ixs: any[], payer = relayer) => b64(new TransactionMessage({ payerKey: payer, recentBlockhash: "11111111111111111111111111111111", instructions: ixs }).compileToV0Message().serialize());
+const cb = ComputeBudgetProgram.setComputeUnitLimit({ units: 60_000 });
+
+describe("keystore (Argon2id + AES-GCM)", () => {
+  const sk = crypto.getRandomValues(new Uint8Array(82));
+  it("round-trips with the right password", async () => {
+    const s = await seal(sk, "ab".repeat(48), "correct horse", FAST);
+    expect(s.kdf.alg).toBe("argon2id");
+    expect(await open(s, "correct horse")).toEqual(sk);
+  });
+  it("rejects a wrong password", async () => {
+    const s = await seal(sk, "ab".repeat(48), "correct horse", FAST);
+    await expect(open(s, "wrong horse!")).rejects.toBeInstanceOf(WrongPassword);
+  });
+  it("binds the public key (record cannot be moved to another wallet)", async () => {
+    const s = await seal(sk, "ab".repeat(48), "correct horse", FAST);
+    await expect(open({ ...s, pubkey: "cd".repeat(48) }, "correct horse")).rejects.toBeInstanceOf(WrongPassword);
+  });
+  it("refuses short passwords and never stores the secret in clear", async () => {
+    await expect(seal(sk, "ab".repeat(48), "short", FAST)).rejects.toThrow(/at least/);
+    const s = await seal(sk, "ab".repeat(48), "correct horse", FAST);
+    expect(JSON.stringify(s)).not.toContain(b64(sk));
+  });
+});
+
+describe("leaf reservation check (Privy co-sign)", () => {
+  const message = new Uint8Array([1, 2, 3]);
+  const good = () => msgB64([cb, P.openSigBuffer(relayer, vault, sha(message), 725, 7n, guardian)]);
+  const o = { relayer: relayer.toBase58(), guardian: guardian.toBase58(), programId: P.programId.toBase58(), message, leaf: 7n };
+  it("accepts the exact reservation", () => { expect(checkLeafReservation(good(), o).length).toBeGreaterThan(0); });
+  it("rejects a reservation for another message", () => { expect(() => checkLeafReservation(good(), { ...o, message: new Uint8Array([9]) })).toThrow(TxCheckError); });
+  it("rejects another slot", () => { expect(() => checkLeafReservation(good(), { ...o, leaf: 8n })).toThrow(/slot/); });
+  it("rejects when the guardian pays the fee", () => {
+    expect(() => checkLeafReservation(msgB64([P.openSigBuffer(relayer, vault, sha(message), 725, 7n, guardian)], guardian), o)).toThrow(/relayer/);
+  });
+  it("rejects an extra SOL transfer out of the guardian", () => {
+    const t = msgB64([P.openSigBuffer(relayer, vault, sha(message), 725, 7n, guardian), SystemProgram.transfer({ fromPubkey: guardian, toPubkey: relayer, lamports: 1 })]);
+    expect(() => checkLeafReservation(t, o)).toThrow(TxCheckError);
+  });
+  it("allows the recipient ATA creation paid by the relayer", () => {
+    const t = msgB64([cb, createAtaIdempotent(relayer, Keypair.generate().publicKey, WSOL_MINT), P.openSigBuffer(relayer, vault, sha(message), 725, 7n, guardian)]);
+    expect(() => checkLeafReservation(t, o)).not.toThrow();
+  });
+  it("rejects an ATA creation paid by the guardian (guardian writable)", () => {
+    const t = msgB64([createAtaIdempotent(guardian, Keypair.generate().publicKey, WSOL_MINT), P.openSigBuffer(relayer, vault, sha(message), 725, 7n, guardian)]);
+    expect(() => checkLeafReservation(t, o)).toThrow(/writable/);
+  });
+});
+
+describe("guardian revoke check", () => {
+  const key = Keypair.generate().publicKey;
+  const o = { relayer: relayer.toBase58(), guardian: guardian.toBase58(), programId: P.programId.toBase58() };
+  it("accepts a single revoke", () => { expect(() => checkGuardianRevoke(msgB64([cb, P.revokeSessionGuardian(guardian, vault, key, relayer)]), o)).not.toThrow(); });
+  it("rejects anything else bundled", () => {
+    expect(() => checkGuardianRevoke(msgB64([P.revokeSessionGuardian(guardian, vault, key, relayer), P.revokeSessionGuardian(guardian, vault, Keypair.generate().publicKey, relayer)]), o)).toThrow(/single/);
+  });
+});
+
+describe("session swap check", () => {
+  const sk = Keypair.generate().publicKey, mint = Keypair.generate().publicKey, treasury = Keypair.generate().publicKey;
+  const swap = (o: Partial<{ side: number; amountIn: bigint; minOut: bigint; feeBps: number }> = {}) => msgB64([cb, P.sessionSwap({
+    sessionKey: sk, relayer, treasury, vault, vaultToken: Keypair.generate().publicKey, mint, side: o.side ?? 0, route: ROUTE.JUPITER, feeBps: o.feeBps ?? 100,
+    amountIn: o.amountIn ?? 100_000_000n, minOut: o.minOut ?? 990n, quoteOut: 1000n, routeKeys: [{ pubkey: vault, isSigner: false, isWritable: true }], routeData: new Uint8Array([1]),
+  })]);
+  const o = { relayer: relayer.toBase58(), sessionKey: sk.toBase58(), programId: P.programId.toBase58(), side: "buy" as const, amount: 100_000_000n, minOut: 990n, maxFeeBps: 100 };
+  it("accepts the quoted swap", () => { expect(() => checkSwap(swap(), o)).not.toThrow(); });
+  it("rejects a different amount", () => { expect(() => checkSwap(swap({ amountIn: 200_000_000n }), o)).toThrow(/amount/); });
+  it("rejects a lower minimum output", () => { expect(() => checkSwap(swap({ minOut: 1n }), o)).toThrow(/minimum/); });
+  it("rejects the other side", () => { expect(() => checkSwap(swap({ side: 1 }), o)).toThrow(/side/); });
+  it("rejects a fee above the tier", () => { expect(() => checkSwap(swap({ feeBps: 100 }), { ...o, maxFeeBps: 50 })).toThrow(/fee/); });
+});
+
+describe("helpers", () => {
+  it("unsignedTx lays out signature slots for a v0 message", () => {
+    const m = Uint8Array.from(atob(msgB64([P.revokeSessionGuardian(guardian, vault, Keypair.generate().publicKey, relayer)])), (c) => c.charCodeAt(0));
+    const t = unsignedTx(m);
+    expect(t[0]).toBe(2);
+    expect(t.length).toBe(1 + 128 + m.length);
+  });
+  it("decimal amounts <-> base units without floats", () => {
+    expect(toBase("1.5", 9)).toBe(1_500_000_000n);
+    expect(toBase("0.000000001", 9)).toBe(1n);
+    expect(() => toBase("1.0000000001", 9)).toThrow();
+    expect(() => toBase("1e3", 9)).toThrow();
+    expect(fromBase(1_500_000_000n, 9)).toBe("1.5");
+    expect(fromBase(1n, 9, 4)).toBe("<0.0001");
+    expect(fromBase(12345678901234567890n, 6)).toBe("12,345,678,901,234.56789");
+  });
+  it("address validation", () => {
+    expect(isAddress(Keypair.generate().publicKey.toBase58())).toBe(true);
+    expect(isAddress("notanaddress")).toBe(false);
+    expect(isAddress("1".repeat(44))).toBe(false);
+  });
+});

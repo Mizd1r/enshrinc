@@ -112,8 +112,9 @@ const bal = await call("GET", `/v1/vaults/${vault}/balances`);
 ok("balances: deposit visible, USD total", bal.status === 200 && Number(bal.body.sol.lamports) >= 0.99e9 && bal.body.totalUsd > 99, `${bal.body.sol?.lamports} lamports, $${bal.body.totalUsd}`);
 
 /** Full owner-action round trip as the browser does it. */
-async function action(label: string, act: any, mode?: "stateful" | "stateless", expect: "ok" | string = "ok") {
-  const prep = await call("POST", "/v1/actions/prepare", { vault: vault.toBase58(), action: act, ...(mode ? { mode } : {}) });
+async function action(label: string, act: any, mode?: "stateful" | "stateless", expect: "ok" | string = "ok", minLeaf?: bigint) {
+  const prep = await call("POST", "/v1/actions/prepare", { vault: vault.toBase58(), action: act, ...(mode ? { mode } : {}), ...(minLeaf !== undefined ? { minLeaf: minLeaf.toString() } : {}) });
+  if (minLeaf !== undefined) ok(`${label}: slot >= minLeaf`, prep.body.leaf === minLeaf.toString(), `${prep.body.leaf}`);
   if (prep.status !== 200) { ok(label, expect === prep.body.error, `prepare ${prep.status} ${prep.body.error}: ${prep.body.message}`); return null; }
   const own = actionMessage(P, vault, BigInt(prep.body.nonce), actionFromJson(prep.body.mode === "x" ? null : { ...act, ...(act.kind === "withdraw_spl" ? {} : {}) }));
   if (Buffer.from(own).toString("hex") !== prep.body.message) { ok(`${label}: server message = browser message`, false); return null; }
@@ -139,6 +140,11 @@ const dest = Keypair.generate().publicKey;
 await action("withdraw 0.05 SOL (stateful, guardian co-signs)", { kind: "withdraw_sol", to: dest.toBase58(), amount: "50000000" });
 await action("withdraw 0.01 SOL (stateless)", { kind: "withdraw_sol", to: dest.toBase58(), amount: "10000000" }, "stateless");
 ok("recipient got 0.06 SOL", (await conn.getBalance(dest)) === 60_000_000);
+// a device that signed slot N for an action that never landed asks for a higher slot: never the same slot twice
+const before = (await call("GET", `/v1/vaults/${vault}`)).body;
+await action("withdraw with minLeaf (skip slots this device already signed)", { kind: "withdraw_sol", to: dest.toBase58(), amount: "1000" }, undefined, "ok", BigInt(before.nextLeaf) + 3n);
+const after = (await call("GET", `/v1/vaults/${vault}`)).body;
+ok("on-chain next slot jumped past the skipped ones", BigInt(after.nextLeaf) === BigInt(before.nextLeaf) + 4n, `${before.nextLeaf} -> ${after.nextLeaf}`);
 await action("tampered SHRINCS signature refused off-chain (no fee spent)", { kind: "withdraw_sol", to: dest.toBase58(), amount: "1" }, "stateless", "bad_signature");
 
 const sessionKey = Keypair.generate();
@@ -203,13 +209,23 @@ const h = await call("GET", `/v1/vaults/${vault}/history?limit=100`);
 const kinds = (h.body.items as any[]).map((e) => e.kind);
 const count = (k: string) => kinds.filter((x) => x === k).length;
 ok("history: SOL + SPL deposits", count("deposit") === 2, JSON.stringify(kinds));
-ok("history: 4 withdrawals, 2 swaps, key create + revoke, vault create", count("withdraw") === 4 && count("swap") === 2 && count("session_create") === 1 && count("session_revoke") === 1 && count("vault_create") === 1);
+ok("history: 5 withdrawals, 2 swaps, key create + revoke, vault create", count("withdraw") === 5 && count("swap") === 2 && count("session_create") === 1 && count("session_revoke") === 1 && count("vault_create") === 1);
 const buyEv = (h.body.items as any[]).find((e) => e.kind === "swap" && e.side === "buy");
 ok("swap event: amounts, fee, key", buyEv?.solAmount === "100000000" && buyEv?.amount === "1000000" && buyEv?.fee === "1000000" && buyEv?.sessionKey === sessionKey.publicKey.toBase58(), JSON.stringify(buyEv));
 const revEv = (h.body.items as any[]).find((e) => e.kind === "session_revoke");
 ok("revoke event resolved to the key", revEv?.sessionKey === sessionKey.publicKey.toBase58());
 const pos = await call("GET", `/v1/vaults/${vault}/positions`);
 ok("positions: one, with realized PnL", pos.body.positions?.length === 1 && pos.body.positions[0].realizedPnlLamports === 30_000_000 - 40_000_000, JSON.stringify(pos.body.positions?.[0]));
+
+// ---- $ENSHRINC buy broadcast: only txs paid by the caller's own Privy wallet ----
+{
+  const stranger = Keypair.generate();
+  const t = new Transaction().add(SystemProgram.transfer({ fromPubkey: stranger.publicKey, toPubkey: dest, lamports: 1 }));
+  t.recentBlockhash = (await conn.getLatestBlockhash()).blockhash; t.feePayer = stranger.publicKey; t.sign(stranger);
+  const vt = new VersionedTransaction(t.compileMessage()); vt.sign([stranger]);
+  const r = await call("POST", "/v1/token/send", { signedTx: Buffer.from(vt.serialize()).toString("base64") });
+  ok("token/send refuses a tx paid by someone else", r.status === 400, r.body.message);
+}
 
 // ---- tiers by CA, no redeploy ----
 const g = await call("GET", "/v1/me");

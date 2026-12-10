@@ -40,7 +40,7 @@ async function countTx(c: Ctx, u: User) {
   if (n > s.relayer.perUserDailyTx) throw limited("Daily transaction limit reached for this account");
 }
 
-export async function prepare(c: Ctx, u: User, body: { vault: string; action: any; mode?: "stateful" | "stateless" }) {
+export async function prepare(c: Ctx, u: User, body: { vault: string; action: any; mode?: "stateful" | "stateless"; minLeaf?: string }) {
   await ownedVault(c, u, body.vault);
   let a: OwnerAction;
   try { a = actionFromJson(body.action); } catch (e: any) { throw bad(`Bad action: ${e.message}`); }
@@ -60,11 +60,14 @@ export async function prepare(c: Ctx, u: User, body: { vault: string; action: an
   }
   const { state } = await vaultState(c, body.vault);
   const budget = state.shape === 1 ? 2n ** BigInt(state.depth) : 0n;
-  const mode = body.mode ?? (state.nextLeaf < budget ? "stateful" : "stateless");
-  if (mode === "stateful" && state.nextLeaf >= budget) throw bad("No stateful signatures left; use stateless");
+  // the browser asks to skip slots it already signed for an action that never landed (the program allows leaf >= next_leaf)
+  const min = body.minLeaf !== undefined ? BigInt(body.minLeaf) : 0n;
+  const leaf = state.nextLeaf > min ? state.nextLeaf : min;
+  const mode = body.mode ?? (leaf < budget ? "stateful" : "stateless");
+  if (mode === "stateful" && leaf >= budget) throw bad("No stateful signatures left; use stateless");
   const p: PreparedAction = {
     id: crypto.randomUUID(), userId: u.id, vault: body.vault, action: body.action, nonce: state.nonce.toString(),
-    leaf: mode === "stateful" ? state.nextLeaf.toString() : null, mode,
+    leaf: mode === "stateful" ? leaf.toString() : null, mode,
   };
   await kvJson.set(c.kv, `act:${p.id}`, p, TTL);
   const msg = actionMessage(c.chain.program, new PublicKey(body.vault), state.nonce, a);
@@ -84,7 +87,7 @@ export async function execute(c: Ctx, u: User, body: { id: string; signature: st
   const kind = c.shrincs.verify(msg, sig, DOMAIN, state.pubkey);
   if (!kind) throw new ApiError(422, "bad_signature", "SHRINCS signature does not verify for this action");
   if (kind !== p.mode) throw bad(`Expected a ${p.mode} signature`);
-  if (p.mode === "stateful" && state.nextLeaf.toString() !== p.leaf) throw new ApiError(409, "stale", "Signature slot moved; prepare again");
+  if (p.mode === "stateful" && state.nextLeaf > BigInt(p.leaf!)) throw new ApiError(409, "stale", "Signature slot moved; prepare again");
   await countTx(c, u);
 
   const P = c.chain.program;

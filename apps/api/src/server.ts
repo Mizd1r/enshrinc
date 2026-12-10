@@ -6,7 +6,7 @@ import swaggerUi from "@fastify/swagger-ui";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import { timingSafeEqual } from "node:crypto";
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import type { Ctx } from "./ctx.ts";
 import { ApiError, bad } from "./errors.ts";
 import { featureVisible } from "./settings.ts";
@@ -14,6 +14,7 @@ import { userTier } from "./tiers.ts";
 import * as V from "./vaults.ts";
 import * as A from "./actions.ts";
 import * as W from "./swap.ts";
+import { tokenChart, CHART_RANGES, type ChartRange } from "./chart.ts";
 import { WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
 import { str, int, num, bool, nul, arr, obj, strict, b58, u64s, errors, Tier, Action, TxToSign, TokenInfo, VaultInfo, Session, Event } from "./schemas.ts";
 
@@ -116,6 +117,19 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
     return t;
   });
 
+  app.get("/v1/tokens/:mint/chart", {
+    schema: {
+      tags: ["public"], summary: "Price chart (USD candles of the deepest pool)",
+      params: strict({ mint: b58() }, ["mint"]), querystring: strict({ range: str("time range", { enum: Object.keys(CHART_RANGES) }) }),
+      response: { 200: obj({ pool: nul(str()), candles: arr(arr(num()), "[unix time, open, high, low, close, volume USD], oldest first") }), ...errors },
+    },
+  }, async (req) => {
+    const { mint } = req.params as { mint: string };
+    try { new PublicKey(mint); } catch { throw bad("Bad mint"); }
+    try { return await tokenChart(c.kv, mint, ((req.query as any).range ?? "24h") as ChartRange); }
+    catch { return { pool: null, candles: [] }; }
+  });
+
   app.get("/v1/prices", {
     schema: { tags: ["public"], summary: "USD prices", querystring: strict({ mints: str("comma-separated mints, max 50") }, ["mints"]), response: { 200: obj({ prices: obj({}) }), ...errors } },
   }, async (req) => {
@@ -192,7 +206,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
     schema: {
       tags: ["actions"], security: sec, summary: "Step 1: nonce and signature slot for an owner action",
       description: "Returns the vault nonce and the stateful leaf to sign with. `message` is informational: the browser must rebuild the bytes with the SDK (`actionMessage(program, vault, nonce, action)`) and sign those, so a compromised server cannot get a different action signed.",
-      body: strict({ vault: b58(), action: Action as any, mode: str("default: stateful while slots remain", { enum: ["stateful", "stateless"] }) }, ["vault", "action"]),
+      body: strict({ vault: b58(), action: Action as any, mode: str("default: stateful while slots remain", { enum: ["stateful", "stateless"] }), minLeaf: u64s("lowest stateful slot to use: pass (highest slot this device ever signed) + 1, so a slot is never signed twice") }, ["vault", "action"]),
       response: { 200: obj({ id: str(), nonce: str(), leaf: nul(str("stateful leaf to sign with; null = stateless")), mode: str(), message: str("hex, informational"), domain: str() }), ...errors },
     },
   }, async (req) => A.prepare(c, await auth(req), req.body as any));
@@ -263,6 +277,28 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
     })).json();
     if (!sw.swapTransaction) throw new ApiError(502, "no_route", "Could not build the swap");
     return { transaction: sw.swapTransaction, outAmount: q.outAmount, priceImpactPct: Math.abs(Number(q.priceImpactPct ?? 0)) * 100 };
+  });
+
+  app.post("/v1/token/send", {
+    schema: {
+      tags: ["token"], security: sec, summary: "Broadcast the $ENSHRINC buy signed by the Privy wallet",
+      description: "The transaction from POST /v1/token/buy after the Privy wallet signed it. Only transactions paid by your own Privy wallet are relayed; the relayer signs nothing.",
+      body: strict({ signedTx: str("base64 VersionedTransaction") }, ["signedTx"]),
+      response: { 200: obj({ signature: str() }), ...errors },
+    },
+  }, async (req) => {
+    const u = await auth(req);
+    let tx: VersionedTransaction;
+    try { tx = VersionedTransaction.deserialize(Buffer.from((req.body as { signedTx: string }).signedTx, "base64")); } catch { throw bad("Bad transaction"); }
+    const payer = tx.message.staticAccountKeys[0]?.toBase58();
+    if (!payer || !u.wallets.includes(payer)) throw bad("The transaction must be paid by your Privy wallet");
+    if (tx.signatures.length !== tx.message.header.numRequiredSignatures || tx.signatures.some((s) => s.every((b) => b === 0))) throw bad("The transaction is not fully signed");
+    try {
+      const sig = await c.chain.conn.sendRawTransaction(tx.serialize(), { maxRetries: 5 });
+      return { signature: sig };
+    } catch (e: any) {
+      throw new ApiError(422, "tx_failed", String(e?.message ?? e).split("\n")[0].slice(0, 200));
+    }
   });
 
   // ---------------- hooks ----------------
