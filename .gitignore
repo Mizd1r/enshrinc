@@ -30,3 +30,5 @@ apps/web/dist-localnet/
 
 # admin panel build output
 apps/admin/dist/
+motion/
+tests/fork/fixtures/

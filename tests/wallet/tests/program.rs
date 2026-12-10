@@ -5,540 +5,9 @@
 //! The mock router is loaded at the Jupiter v6 address and replays token ops given in its
 //! instruction data, so one test can be an honest swap and the next a malicious router.
 
-use enshrinc::{self as en, action, cfg_field, err, ix, rules, side};
-use mollusk_svm::{
-    program::{create_program_account_loader_v3, keyed_account_for_system_program},
-    result::ProgramResult,
-    Mollusk, MolluskContext,
-};
-use mollusk_svm_programs_token::token;
-use sha2::{Digest, Sha256};
-use shrincs_verify::{params::*, sign};
-use solana_account::Account;
-use solana_instruction::{AccountMeta, Instruction};
-use solana_program_pack::Pack;
-use solana_pubkey::Pubkey;
-use spl_token_interface::state::{Account as TokenAccount, AccountState, Mint};
-use std::collections::HashMap;
+#![allow(dead_code)]
 
-const PID: Pubkey = Pubkey::new_from_array([0x5a; 32]);
-const SYSTEM: Pubkey = solana_pubkey::pubkey!("11111111111111111111111111111111");
-const LOADER_V3: Pubkey = solana_pubkey::pubkey!("BPFLoaderUpgradeab1e11111111111111111111111");
-const CHUNK: usize = 900;
-const SOL: u64 = 1_000_000_000;
-
-fn pk(b: [u8; 32]) -> Pubkey {
-    Pubkey::new_from_array(b)
-}
-fn sha(parts: &[&[u8]]) -> [u8; 32] {
-    let mut h = Sha256::new();
-    for p in parts {
-        h.update(p);
-    }
-    h.finalize().into()
-}
-fn pda(seeds: &[&[u8]], prog: &Pubkey) -> (Pubkey, u8) {
-    Pubkey::find_program_address(seeds, prog)
-}
-fn rent(len: usize) -> u64 {
-    (len as u64 + 128) * 6960
-}
-
-struct Env {
-    ctx: MolluskContext<HashMap<Pubkey, Account>>,
-    admin: Pubkey,
-    treasury: Pubkey,
-    relayer: Pubkey,
-    config: Pubkey,
-}
-
-type R = Result<(), String>;
-
-impl Env {
-    fn new() -> Env {
-        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-        let elf = std::fs::read(format!("{base}/programs/enshrinc/target/deploy/enshrinc.so")).expect("build programs/enshrinc first");
-        let mock = std::fs::read(format!("{base}/tests/mock_router/target/deploy/mock_router.so")).expect("build tests/mock_router first");
-        let mut m = Mollusk::default();
-        m.add_program_with_loader_and_elf(&PID, &LOADER_V3, &elf);
-        m.add_program_with_loader_and_elf(&pk(en::JUPITER_V6), &LOADER_V3, &mock);
-        token::add_program(&mut m);
-        m.compute_budget.compute_unit_limit = 1_400_000;
-        m.sysvars.clock.unix_timestamp = 1_800_000_000;
-        let mut store = HashMap::new();
-        let (sk, sa) = keyed_account_for_system_program();
-        store.insert(sk, sa);
-        let (tk, ta) = token::keyed_account();
-        store.insert(tk, ta);
-        store.insert(PID, create_program_account_loader_v3(&PID));
-        store.insert(pk(en::JUPITER_V6), create_program_account_loader_v3(&pk(en::JUPITER_V6)));
-        store.insert(
-            pk(en::WSOL_MINT),
-            token::create_account_for_mint(Mint { mint_authority: None.into(), supply: 0, decimals: 9, is_initialized: true, freeze_authority: None.into() }),
-        );
-        let ctx = m.with_context(store);
-        let e = Env {
-            ctx,
-            admin: Pubkey::new_unique(),
-            treasury: Pubkey::new_unique(),
-            relayer: Pubkey::new_unique(),
-            config: pda(&[en::SEED_CONFIG], &PID).0,
-        };
-        e.fund(&pk(en::DEPLOYER), 10 * SOL);
-        e.fund(&e.relayer, 100 * SOL);
-        e.fund(&e.treasury, rent(0));
-        e.fund(&e.admin, SOL);
-        e.ok(&e.init_config_ix(&pk(en::DEPLOYER)), "init_config");
-        e
-    }
-    fn fund(&self, k: &Pubkey, lamports: u64) {
-        let mut st = self.ctx.account_store.borrow_mut();
-        st.entry(*k).or_insert_with(|| Account { owner: SYSTEM, ..Default::default() }).lamports += lamports;
-    }
-    fn put(&self, k: &Pubkey, a: Account) {
-        self.ctx.account_store.borrow_mut().insert(*k, a);
-    }
-    fn acc(&self, k: &Pubkey) -> Account {
-        self.ctx.account_store.borrow().get(k).cloned().unwrap_or_default()
-    }
-    fn lamports(&self, k: &Pubkey) -> u64 {
-        self.acc(k).lamports
-    }
-    fn tok(&self, k: &Pubkey) -> u64 {
-        TokenAccount::unpack(&self.acc(k).data).unwrap().amount
-    }
-    fn run(&self, i: &Instruction) -> (R, u64) {
-        let r = self.ctx.process_instruction(i);
-        let res = match &r.program_result {
-            ProgramResult::Success => Ok(()),
-            e => Err(format!("{e:?}")),
-        };
-        (res, r.compute_units_consumed)
-    }
-    fn ok(&self, i: &Instruction, what: &str) -> u64 {
-        let (r, cu) = self.run(i);
-        r.unwrap_or_else(|e| panic!("{what}: {e}"));
-        cu
-    }
-    fn set_time(&mut self, t: i64) {
-        self.ctx.mollusk.sysvars.clock.unix_timestamp = t;
-    }
-    fn init_config_ix(&self, payer: &Pubkey) -> Instruction {
-        let mut d = vec![ix::INIT_CONFIG];
-        d.extend_from_slice(self.admin.as_ref());
-        d.extend_from_slice(self.treasury.as_ref());
-        d.extend_from_slice(self.relayer.as_ref());
-        Instruction {
-            program_id: PID,
-            accounts: vec![AccountMeta::new(*payer, true), AccountMeta::new(self.config, false), AccountMeta::new_readonly(SYSTEM, false)],
-            data: d,
-        }
-    }
-    fn set_config_ix(&self, signer: &Pubkey, field: u8, v: [u8; 32]) -> Instruction {
-        let mut d = vec![ix::SET_CONFIG, field];
-        d.extend_from_slice(&v);
-        Instruction { program_id: PID, accounts: vec![AccountMeta::new_readonly(*signer, true), AccountMeta::new(self.config, false)], data: d }
-    }
-    fn pause(&self, on: bool) {
-        let mut v = [0u8; 32];
-        v[0] = on as u8;
-        self.ok(&self.set_config_ix(&self.admin, cfg_field::PAUSED, v), "pause");
-    }
-    fn mint(&self, decimals: u8) -> Pubkey {
-        let m = Pubkey::new_unique();
-        self.put(&m, token::create_account_for_mint(Mint { mint_authority: None.into(), supply: 1 << 50, decimals, is_initialized: true, freeze_authority: None.into() }));
-        m
-    }
-    fn token_acc(&self, mint: &Pubkey, owner: &Pubkey, amount: u64) -> Pubkey {
-        let k = Pubkey::new_unique();
-        self.put(
-            &k,
-            token::create_account_for_token_account(TokenAccount {
-                mint: *mint,
-                owner: *owner,
-                amount,
-                delegate: None.into(),
-                state: AccountState::Initialized,
-                is_native: None.into(),
-                delegated_amount: 0,
-                close_authority: None.into(),
-            }),
-        );
-        k
-    }
-    fn wsol_acc(&self, owner: &Pubkey, amount: u64) -> Pubkey {
-        let k = Pubkey::new_unique();
-        let r = rent(165);
-        let mut a = token::create_account_for_token_account(TokenAccount {
-            mint: pk(en::WSOL_MINT),
-            owner: *owner,
-            amount,
-            delegate: None.into(),
-            state: AccountState::Initialized,
-            is_native: Some(r).into(),
-            delegated_amount: 0,
-            close_authority: None.into(),
-        });
-        a.lamports = r + amount;
-        self.put(&k, a);
-        k
-    }
-}
-
-fn expect_err(r: (R, u64), code: u32, what: &str) {
-    let e = r.0.expect_err(&format!("{what}: expected failure"));
-    assert!(e.contains(&format!("Custom({code})")), "{what}: expected Custom({code}), got {e}");
-    println!("  rejected as expected: {what} -> {code}");
-}
-fn expect_fail(r: (R, u64), what: &str) {
-    let e = r.0.expect_err(&format!("{what}: expected failure"));
-    println!("  rejected as expected: {what} -> {e}");
-}
-
-struct Wallet {
-    sk: [u8; 82],
-    pubkey: [u8; 48],
-    guardian: Pubkey,
-    vault: Pubkey,
-}
-
-impl Wallet {
-    fn new(e: &Env, seed_byte: u8, shape: u8, depth: u8) -> Wallet {
-        let (sk, pubkey) = sign::keygen(&[seed_byte; 48], shape, depth).unwrap();
-        let guardian = Pubkey::new_unique();
-        e.fund(&guardian, SOL);
-        let id = en::vault_id(&pubkey, &guardian.to_bytes(), shape, depth);
-        let vault = pda(&[en::SEED_VAULT, &id], &PID).0;
-        let w = Wallet { sk, pubkey, guardian, vault };
-        let cu = e.ok(&w.create_ix(e, shape, depth), "create_vault");
-        println!("create_vault: {cu} CU");
-        w
-    }
-    fn create_ix(&self, e: &Env, shape: u8, depth: u8) -> Instruction {
-        let mut d = vec![ix::CREATE_VAULT];
-        d.extend_from_slice(&self.pubkey);
-        d.extend_from_slice(&[shape, depth]);
-        Instruction {
-            program_id: PID,
-            accounts: vec![
-                AccountMeta::new(e.relayer, true),
-                AccountMeta::new(self.vault, false),
-                AccountMeta::new_readonly(self.guardian, false),
-                AccountMeta::new_readonly(e.config, false),
-                AccountMeta::new_readonly(SYSTEM, false),
-            ],
-            data: d,
-        }
-    }
-    fn data(&self, e: &Env) -> Vec<u8> {
-        e.acc(&self.vault).data
-    }
-    fn nonce(&self, e: &Env) -> u64 {
-        en::rd_u64(&self.data(e), en::vault::NONCE)
-    }
-    fn next_leaf(&self, e: &Env) -> u64 {
-        en::rd_u64(&self.data(e), en::vault::NEXT_LEAF)
-    }
-    fn sigbuf(&self, authority: &Pubkey) -> Pubkey {
-        pda(&[en::SEED_SIGBUF, self.vault.as_ref(), authority.as_ref()], &PID).0
-    }
-    fn msg(&self, act: u8, nonce: u64, params: &[&[u8]]) -> Vec<u8> {
-        let mut m = [0u8; en::MSG_HDR + en::MAX_PARAMS];
-        let n = en::action_message(&mut m, &PID.to_bytes(), &self.vault.to_bytes(), act, nonce, params).unwrap();
-        m[..n].to_vec()
-    }
-    fn open_ix(&self, authority: &Pubkey, msg_hash: [u8; 32], sig_len: u32, leaf: Option<u64>, guardian: Option<Pubkey>) -> Instruction {
-        let mut d = vec![ix::OPEN_SIG_BUFFER];
-        d.extend_from_slice(&msg_hash);
-        d.extend_from_slice(&sig_len.to_le_bytes());
-        d.push(leaf.is_some() as u8);
-        d.extend_from_slice(&leaf.unwrap_or(0).to_le_bytes());
-        let mut accounts = vec![
-            AccountMeta::new(*authority, true),
-            AccountMeta::new(self.vault, false),
-            AccountMeta::new(self.sigbuf(authority), false),
-            AccountMeta::new_readonly(SYSTEM, false),
-        ];
-        if let Some(g) = guardian {
-            accounts.push(AccountMeta::new_readonly(g, true));
-        }
-        Instruction { program_id: PID, accounts, data: d }
-    }
-    fn write_ixs(&self, authority: &Pubkey, sig: &[u8]) -> Vec<Instruction> {
-        sig.chunks(CHUNK)
-            .enumerate()
-            .map(|(i, ch)| {
-                let mut d = vec![ix::WRITE_SIG_BUFFER];
-                d.extend_from_slice(&((i * CHUNK) as u32).to_le_bytes());
-                d.extend_from_slice(ch);
-                Instruction {
-                    program_id: PID,
-                    accounts: vec![AccountMeta::new_readonly(*authority, true), AccountMeta::new(self.sigbuf(authority), false)],
-                    data: d,
-                }
-            })
-            .collect()
-    }
-    /// Reserve (stateful) → sign in "browser" → upload. Signs with `signer_sk` (to test foreign keys).
-    fn prepare_with(&self, e: &Env, signer_sk: &[u8; 82], authority: &Pubkey, act: u8, params: &[&[u8]], leaf: Option<u64>) {
-        let msg = self.msg(act, self.nonce(e), params);
-        let sig = sign::sign(&msg, en::DOMAIN, signer_sk, leaf, None).unwrap();
-        e.ok(&self.open_ix(authority, sha(&[&msg]), sig.len() as u32, leaf, leaf.map(|_| self.guardian)), "open_sig_buffer");
-        for w in self.write_ixs(authority, &sig) {
-            e.ok(&w, "write_sig_buffer");
-        }
-    }
-    fn prepare(&self, e: &Env, authority: &Pubkey, act: u8, params: &[&[u8]], leaf: Option<u64>) {
-        self.prepare_with(e, &self.sk.clone(), authority, act, params, leaf)
-    }
-    fn withdraw_sol_ix(&self, authority: &Pubkey, to: &Pubkey, amount: u64) -> Instruction {
-        let mut d = vec![ix::WITHDRAW_SOL];
-        d.extend_from_slice(&amount.to_le_bytes());
-        Instruction {
-            program_id: PID,
-            accounts: vec![
-                AccountMeta::new(self.vault, false),
-                AccountMeta::new(self.sigbuf(authority), false),
-                AccountMeta::new(*authority, false),
-                AccountMeta::new(*to, false),
-            ],
-            data: d,
-        }
-    }
-    fn withdraw_sol(&self, e: &Env, to: &Pubkey, amount: u64, leaf: Option<u64>) -> (R, u64) {
-        self.prepare(e, &e.relayer, action::WITHDRAW_SOL, &[to.as_ref(), &amount.to_le_bytes()], leaf);
-        e.run(&self.withdraw_sol_ix(&e.relayer, to, amount))
-    }
-    fn withdraw_spl_ix(&self, authority: &Pubkey, from: &Pubkey, mint: &Pubkey, to: &Pubkey, amount: u64) -> Instruction {
-        let mut d = vec![ix::WITHDRAW_SPL];
-        d.extend_from_slice(&amount.to_le_bytes());
-        Instruction {
-            program_id: PID,
-            accounts: vec![
-                AccountMeta::new(self.vault, false),
-                AccountMeta::new(self.sigbuf(authority), false),
-                AccountMeta::new(*authority, false),
-                AccountMeta::new(*from, false),
-                AccountMeta::new_readonly(*mint, false),
-                AccountMeta::new(*to, false),
-                AccountMeta::new_readonly(pk(en::TOKEN_PROGRAM), false),
-            ],
-            data: d,
-        }
-    }
-    fn session(&self, key: &Pubkey) -> Pubkey {
-        pda(&[en::SEED_SESSION, self.vault.as_ref(), key.as_ref()], &PID).0
-    }
-    fn create_session_ix(&self, authority: &Pubkey, key: &Pubkey, r: &[u8]) -> Instruction {
-        let mut d = vec![ix::CREATE_SESSION];
-        d.extend_from_slice(key.as_ref());
-        d.extend_from_slice(r);
-        Instruction {
-            program_id: PID,
-            accounts: vec![
-                AccountMeta::new(self.vault, false),
-                AccountMeta::new(self.sigbuf(authority), false),
-                AccountMeta::new(*authority, true),
-                AccountMeta::new(self.session(key), false),
-                AccountMeta::new_readonly(SYSTEM, false),
-            ],
-            data: d,
-        }
-    }
-    fn create_session(&self, e: &Env, key: &Pubkey, r: &[u8]) {
-        let mut p = key.to_bytes().to_vec();
-        p.extend_from_slice(r);
-        self.prepare(e, &e.relayer, action::CREATE_SESSION, &[&p], None);
-        let cu = e.ok(&self.create_session_ix(&e.relayer, key, r), "create_session");
-        println!("create_session: {cu} CU");
-    }
-    fn update_session_ix(&self, authority: &Pubkey, key: &Pubkey, r: &[u8]) -> Instruction {
-        let mut d = vec![ix::UPDATE_SESSION];
-        d.extend_from_slice(r);
-        Instruction {
-            program_id: PID,
-            accounts: vec![
-                AccountMeta::new(self.vault, false),
-                AccountMeta::new(self.sigbuf(authority), false),
-                AccountMeta::new(*authority, false),
-                AccountMeta::new(self.session(key), false),
-            ],
-            data: d,
-        }
-    }
-    fn revoke_guardian_ix(&self, signer: &Pubkey, key: &Pubkey, dest: &Pubkey) -> Instruction {
-        Instruction {
-            program_id: PID,
-            accounts: vec![
-                AccountMeta::new_readonly(*signer, true),
-                AccountMeta::new_readonly(self.vault, false),
-                AccountMeta::new(self.session(key), false),
-                AccountMeta::new(*dest, false),
-            ],
-            data: vec![ix::REVOKE_SESSION_GUARDIAN],
-        }
-    }
-    fn revoke_ix(&self, authority: &Pubkey, key: &Pubkey, dest: &Pubkey) -> Instruction {
-        Instruction {
-            program_id: PID,
-            accounts: vec![
-                AccountMeta::new(self.vault, false),
-                AccountMeta::new(self.sigbuf(authority), false),
-                AccountMeta::new(*authority, false),
-                AccountMeta::new(self.session(key), false),
-                AccountMeta::new(*dest, false),
-            ],
-            data: vec![ix::REVOKE_SESSION],
-        }
-    }
-}
-
-fn rules_blob(mode: u8, routes: u8, slip: u16, per_trade: u64, daily: u64, expires: i64, mints: &[Pubkey]) -> Vec<u8> {
-    let mut r = vec![mode, routes];
-    r.extend_from_slice(&slip.to_le_bytes());
-    r.push(mints.len() as u8);
-    r.extend_from_slice(&per_trade.to_le_bytes());
-    r.extend_from_slice(&daily.to_le_bytes());
-    r.extend_from_slice(&expires.to_le_bytes());
-    for m in mints {
-        r.extend_from_slice(m.as_ref());
-    }
-    r
-}
-
-// ---------------------------------------------------------------------------
-// Swap fixture: a vault with SOL + a token account, a session key, a mock pool.
-// ---------------------------------------------------------------------------
-
-struct Swap {
-    w: Wallet,
-    key: Pubkey,
-    mint: Pubkey,
-    vtok: Pubkey,
-    pool_wsol: Pubkey,
-    pool_tok: Pubkey,
-    pool_auth: (Pubkey, u8),
-    thief: Pubkey,
-    thief_tok: Pubkey,
-    wsol: (Pubkey, u8),
-}
-
-#[derive(Clone, Copy)]
-struct SwapArgs {
-    side: u8,
-    route: u8,
-    fee_bps: u16,
-    amount_in: u64,
-    min_out: u64,
-    quote_out: u64,
-}
-
-const T_ROUTE: usize = 0; // route account indexes for the mock router ops
-const R_TP: u8 = 0;
-const R_VAULT: u8 = 1;
-const R_WSOL: u8 = 2;
-const R_VTOK: u8 = 3;
-const R_POOL_WSOL: u8 = 4;
-const R_POOL_TOK: u8 = 5;
-const R_POOL_AUTH: u8 = 6;
-const R_THIEF: u8 = 7;
-const R_THIEF_TOK: u8 = 8;
-
-fn op_transfer(from: u8, to: u8, auth: u8, amount: u64, pda_bump: Option<u8>) -> Vec<u8> {
-    let mut v = vec![1, from, to, auth];
-    v.extend_from_slice(&amount.to_le_bytes());
-    v.push(pda_bump.is_some() as u8);
-    v.push(pda_bump.unwrap_or(0));
-    v
-}
-
-impl Swap {
-    fn new(e: &Env, r: &[u8], mint: Option<Pubkey>) -> Swap {
-        let w = Wallet::new(e, 0x51, FXMSS_SHAPE_BALANCED, 4);
-        e.fund(&w.vault, 10 * SOL);
-        let mint = mint.unwrap_or_else(|| e.mint(6));
-        let key = Pubkey::new_unique();
-        w.create_session(e, &key, r);
-        let vtok = e.token_acc(&mint, &w.vault, 0);
-        let pool_auth = pda(&[b"pool"], &pk(en::JUPITER_V6));
-        let pool_wsol = e.wsol_acc(&pool_auth.0, 1000 * SOL);
-        let pool_tok = e.token_acc(&mint, &pool_auth.0, 1 << 40);
-        let thief = Pubkey::new_unique();
-        e.fund(&thief, SOL);
-        let thief_tok = e.token_acc(&mint, &thief, 0);
-        let wsol = pda(&[en::SEED_WSOL, w.vault.as_ref()], &PID);
-        Swap { w, key, mint, vtok, pool_wsol, pool_tok, pool_auth, thief, thief_tok, wsol }
-    }
-    fn route_accounts(&self, extra: &[AccountMeta]) -> Vec<AccountMeta> {
-        let mut v = vec![
-            AccountMeta::new_readonly(pk(en::TOKEN_PROGRAM), false),
-            AccountMeta::new(self.w.vault, false),
-            AccountMeta::new(self.wsol.0, false),
-            AccountMeta::new(self.vtok, false),
-            AccountMeta::new(self.pool_wsol, false),
-            AccountMeta::new(self.pool_tok, false),
-            AccountMeta::new_readonly(self.pool_auth.0, false),
-            AccountMeta::new(self.thief, false),
-            AccountMeta::new(self.thief_tok, false),
-        ];
-        v.extend_from_slice(extra);
-        v
-    }
-    fn ix(&self, e: &Env, a: SwapArgs, ops: &[u8], extra: &[AccountMeta]) -> Instruction {
-        self.ix_custom(e, a, ops, extra, |_| {})
-    }
-    fn ix_custom(&self, e: &Env, a: SwapArgs, ops: &[u8], extra: &[AccountMeta], f: impl FnOnce(&mut Vec<AccountMeta>)) -> Instruction {
-        let mut d = vec![ix::SESSION_SWAP, a.side, a.route];
-        d.extend_from_slice(&a.fee_bps.to_le_bytes());
-        d.extend_from_slice(&a.amount_in.to_le_bytes());
-        d.extend_from_slice(&a.min_out.to_le_bytes());
-        d.extend_from_slice(&a.quote_out.to_le_bytes());
-        d.push(self.wsol.1);
-        d.extend_from_slice(ops);
-        let mut accounts = vec![
-            AccountMeta::new_readonly(self.key, true),
-            AccountMeta::new(e.relayer, true),
-            AccountMeta::new_readonly(e.config, false),
-            AccountMeta::new(self.w.vault, false),
-            AccountMeta::new(self.w.session(&self.key), false),
-            AccountMeta::new(self.wsol.0, false),
-            AccountMeta::new_readonly(pk(en::WSOL_MINT), false),
-            AccountMeta::new(self.vtok, false),
-            AccountMeta::new_readonly(self.mint, false),
-            AccountMeta::new(e.treasury, false),
-            AccountMeta::new_readonly(pk(en::TOKEN_PROGRAM), false),
-            AccountMeta::new_readonly(SYSTEM, false),
-            AccountMeta::new_readonly(pk(en::route_program(a.route).unwrap_or(en::JUPITER_V6)), false),
-        ];
-        accounts.extend(self.route_accounts(extra));
-        f(&mut accounts);
-        Instruction { program_id: PID, accounts, data: d }
-    }
-    /// Honest buy: `sol` from the vault's wSOL to the pool, `tokens` back to the vault.
-    fn buy_ops(&self, sol: u64, tokens: u64) -> Vec<u8> {
-        let mut o = op_transfer(R_WSOL, R_POOL_WSOL, R_VAULT, sol, None);
-        o.extend(op_transfer(R_POOL_TOK, R_VTOK, R_POOL_AUTH, tokens, Some(self.pool_auth.1)));
-        o
-    }
-    fn sell_ops(&self, tokens: u64, sol: u64) -> Vec<u8> {
-        let mut o = op_transfer(R_VTOK, R_POOL_TOK, R_VAULT, tokens, None);
-        o.extend(op_transfer(R_POOL_WSOL, R_WSOL, R_POOL_AUTH, sol, Some(self.pool_auth.1)));
-        o
-    }
-}
-
-fn buy(amount_in: u64, min_out: u64) -> SwapArgs {
-    SwapArgs { side: side::BUY, route: en::ROUTE_JUPITER, fee_bps: 100, amount_in, min_out, quote_out: min_out }
-}
-fn sell(amount_in: u64, min_out: u64) -> SwapArgs {
-    SwapArgs { side: side::SELL, route: en::ROUTE_JUPITER, fee_bps: 100, amount_in, min_out, quote_out: min_out }
-}
-
-const NOW: i64 = 1_800_000_000;
-
-fn degen_rules() -> Vec<u8> {
-    rules_blob(rules::MODE_ANY, en::ROUTES_ALL, 500, 2 * SOL, 3 * SOL, NOW + 86_400 * 7, &[])
-}
+include!("common/mod.rs");
 
 // ===========================================================================
 // Tests
@@ -948,4 +417,344 @@ fn prefunded_pda_griefing() {
     let to = Pubkey::new_unique();
     e.fund(&to, rent(0));
     w.withdraw_sol(&e, &to, 10, None).0.expect("withdraw with prefunded sigbuf");
+}
+
+// ---------------------------------------------------------------------------
+// Direct routes (pump.fun curve, PumpSwap) with the mock at the venue addresses:
+// the program must price the execution against the venue's own reserves, even when the
+// relayer's quote / min_out would let a bad fill through.
+// ---------------------------------------------------------------------------
+
+fn direct_rules() -> Vec<u8> {
+    // 1% max slippage, both direct routes, any token
+    rules_blob(rules::MODE_ANY, en::ROUTE_PUMP_FUN | en::ROUTE_PUMP_SWAP, 100, 5 * SOL, 20 * SOL, NOW + 86_400, &[])
+}
+
+fn direct_args(sd: u8, route: u8, amount_in: u64) -> SwapArgs {
+    // relayer quote deliberately lax: min_out = quote_out = 1
+    SwapArgs { side: sd, route, fee_bps: 100, amount_in, min_out: 1, quote_out: 1 }
+}
+
+fn direct_ix(e: &Env, sw: &Swap, a: SwapArgs, router_data: Vec<u8>, route: Vec<AccountMeta>) -> Instruction {
+    let mut i = sw.ix(e, a, &router_data, &[]);
+    i.accounts.truncate(13);
+    i.accounts.extend(route);
+    i
+}
+
+fn fair_buy(sol_res: u64, tok_res: u64, sol_in: u64) -> u64 {
+    let x = sol_in as u128 * 10_000 / (10_000 + en::VENUE_FEE_CAP_BPS as u128);
+    (tok_res as u128 * x / (sol_res as u128 + x)) as u64
+}
+fn fair_sell(sol_res: u64, tok_res: u64, tok_in: u64) -> u64 {
+    let g = sol_res as u128 * tok_in as u128 / (tok_res as u128 + tok_in as u128);
+    (g * (10_000 - en::VENUE_FEE_CAP_BPS as u128) / 10_000) as u64
+}
+
+struct AmmMock {
+    pool: Pubkey,
+    pool_tok: Pubkey,
+    pool_wsol: Pubkey,
+    auth: (Pubkey, u8),
+}
+
+const AMM_SOL: u64 = 1000 * SOL;
+const AMM_TOK: u64 = 1 << 40;
+
+fn amm_pool_data(mint: &Pubkey, base: &Pubkey, quote: &Pubkey, vq: i128) -> Vec<u8> {
+    let mut d = vec![0u8; 300];
+    d[..8].copy_from_slice(&en::amm::POOL_DISC);
+    d[en::amm::BASE_MINT..en::amm::BASE_MINT + 32].copy_from_slice(mint.as_ref());
+    d[en::amm::QUOTE_MINT..en::amm::QUOTE_MINT + 32].copy_from_slice(&en::WSOL_MINT);
+    d[en::amm::POOL_BASE..en::amm::POOL_BASE + 32].copy_from_slice(base.as_ref());
+    d[en::amm::POOL_QUOTE..en::amm::POOL_QUOTE + 32].copy_from_slice(quote.as_ref());
+    d[en::amm::VIRTUAL_QUOTE..en::amm::VIRTUAL_QUOTE + 16].copy_from_slice(&vq.to_le_bytes());
+    d
+}
+
+impl AmmMock {
+    fn new(e: &Env, sw: &Swap) -> AmmMock {
+        let auth = pda(&[b"pool"], &pk(en::PUMP_SWAP));
+        let pool_wsol = e.wsol_acc(&auth.0, AMM_SOL);
+        let pool_tok = e.token_acc(&sw.mint, &auth.0, AMM_TOK);
+        let pool = Pubkey::new_unique();
+        let m = AmmMock { pool, pool_tok, pool_wsol, auth };
+        m.set_pool(e, amm_pool_data(&sw.mint, &pool_tok, &pool_wsol, 0), pk(en::PUMP_SWAP));
+        m
+    }
+    fn set_pool(&self, e: &Env, data: Vec<u8>, owner: Pubkey) {
+        e.put(&self.pool, Account { lamports: rent(data.len()), data, owner, executable: false, rent_epoch: 0 });
+    }
+    /// v2 layout: 0 pool, 1 user, 2 global_config, 3 base_mint, 4 quote_mint, 5 user_base,
+    /// 6 user_quote, 7 pool_base, 8 pool_quote, 9/10 token programs, 11 system, 12.. extra
+    fn accounts(&self, sw: &Swap) -> Vec<AccountMeta> {
+        let tp = pk(en::TOKEN_PROGRAM);
+        let mut v = vec![
+            AccountMeta::new(self.pool, false),
+            AccountMeta::new(sw.w.vault, false),
+            AccountMeta::new_readonly(Pubkey::new_unique(), false),
+            AccountMeta::new_readonly(sw.mint, false),
+            AccountMeta::new_readonly(pk(en::WSOL_MINT), false),
+            AccountMeta::new(sw.vtok, false),
+            AccountMeta::new(sw.wsol.0, false),
+            AccountMeta::new(self.pool_tok, false),
+            AccountMeta::new(self.pool_wsol, false),
+            AccountMeta::new_readonly(tp, false),
+            AccountMeta::new_readonly(tp, false),
+            AccountMeta::new_readonly(SYSTEM, false),
+            AccountMeta::new_readonly(self.auth.0, false),
+        ];
+        while v.len() < 17 {
+            v.push(AccountMeta::new_readonly(Pubkey::new_unique(), false));
+        }
+        v
+    }
+    fn buy(&self, disc: [u8; 8], sol: u64, tokens: u64) -> Vec<u8> {
+        let mut o = disc.to_vec();
+        o.extend(op_transfer(6, 8, 1, sol, None));
+        o.extend(op_transfer(7, 5, 12, tokens, Some(self.auth.1)));
+        o
+    }
+    fn sell(&self, disc: [u8; 8], tokens: u64, sol: u64) -> Vec<u8> {
+        let mut o = disc.to_vec();
+        o.extend(op_transfer(5, 7, 1, tokens, None));
+        o.extend(op_transfer(8, 6, 12, sol, Some(self.auth.1)));
+        o
+    }
+}
+
+#[test]
+fn direct_pumpswap_priced_against_pool_reserves() {
+    let e = Env::new();
+    let sw = Swap::new(&e, &direct_rules(), None);
+    let p = AmmMock::new(&e, &sw);
+    let a = direct_args(side::BUY, en::ROUTE_PUMP_SWAP, SOL);
+    let fair = fair_buy(AMM_SOL, AMM_TOK, SOL);
+
+    // a fill 2% under the pool price fails although min_out = 1 (key allows 1%)
+    let bad = fair * 98 / 100;
+    expect_err(e.run(&direct_ix(&e, &sw, a, p.buy(en::amm::BUY_V2, SOL, bad), p.accounts(&sw))), err::SLIPPAGE, "PumpSwap buy 2% under pool price");
+    // within 1%: ok; exact fair price with v1 `buy` too
+    let cu = e.ok(&direct_ix(&e, &sw, a, p.buy(en::amm::BUY_V2, SOL, fair * 995 / 1000), p.accounts(&sw)), "PumpSwap buy_v2 at pool price");
+    println!("session_swap PumpSwap buy: {cu} CU");
+    let fair2 = fair_buy(AMM_SOL + SOL, AMM_TOK - fair * 995 / 1000, SOL / 2);
+    e.ok(&direct_ix(&e, &sw, direct_args(side::BUY, en::ROUTE_PUMP_SWAP, SOL / 2), p.buy(en::amm::BUY, SOL / 2, fair2), p.accounts(&sw)), "PumpSwap v1 buy");
+    assert_eq!(e.tok(&sw.vtok), fair * 995 / 1000 + fair2);
+
+    // sell: reserves now moved; price against the live pool
+    let (sr, tr) = (e.tok(&p.pool_wsol), e.tok(&p.pool_tok));
+    let t = e.tok(&sw.vtok) / 2;
+    let fs = fair_sell(sr, tr, t);
+    let s = direct_args(side::SELL, en::ROUTE_PUMP_SWAP, t);
+    expect_err(e.run(&direct_ix(&e, &sw, s, p.sell(en::amm::SELL_V2, t, fs * 97 / 100), p.accounts(&sw))), err::SLIPPAGE, "PumpSwap sell 3% under pool price");
+    let v0 = e.lamports(&sw.w.vault);
+    let cu = e.ok(&direct_ix(&e, &sw, s, p.sell(en::amm::SELL_V2, t, fs), p.accounts(&sw)), "PumpSwap sell_v2 at pool price");
+    println!("session_swap PumpSwap sell: {cu} CU");
+    assert_eq!(e.lamports(&sw.w.vault), v0 + fs - fs / 100);
+
+    // effective quote reserves = vault balance + virtual_quote_reserves (signed i128)
+    let (sr, tr) = (e.tok(&p.pool_wsol), e.tok(&p.pool_tok));
+    let q = sr as i128 / 2;
+    p.set_pool(&e, amm_pool_data(&sw.mint, &p.pool_tok, &p.pool_wsol, -q), pk(en::PUMP_SWAP));
+    let raw_fair = fair_buy(sr, tr, SOL / 10);
+    let a = direct_args(side::BUY, en::ROUTE_PUMP_SWAP, SOL / 10);
+    // with half the quote reserves virtual-negative, the fair fill roughly doubles
+    expect_err(e.run(&direct_ix(&e, &sw, a, p.buy(en::amm::BUY_V2, SOL / 10, raw_fair), p.accounts(&sw))), err::SLIPPAGE, "fill priced on raw vault balance, not effective reserves");
+    e.ok(&direct_ix(&e, &sw, a, p.buy(en::amm::BUY_V2, SOL / 10, fair_buy(sr - q as u64, tr, SOL / 10)), p.accounts(&sw)), "fill on effective reserves");
+}
+
+#[test]
+fn direct_pumpswap_route_checks() {
+    let e = Env::new();
+    let sw = Swap::new(&e, &direct_rules(), None);
+    let p = AmmMock::new(&e, &sw);
+    let a = direct_args(side::BUY, en::ROUTE_PUMP_SWAP, SOL / 10);
+    let fair = fair_buy(AMM_SOL, AMM_TOK, SOL / 10);
+    let ops = p.buy(en::amm::BUY_V2, SOL / 10, fair);
+    let run = |data: Vec<u8>, f: &dyn Fn(&mut Vec<AccountMeta>)| {
+        let mut r = p.accounts(&sw);
+        f(&mut r);
+        e.run(&direct_ix(&e, &sw, a, data, r))
+    };
+    let other = e.mint(6);
+    let thief_tok = e.token_acc(&sw.mint, &sw.thief, AMM_TOK * 10);
+
+    expect_err(run(p.buy(en::amm::SELL_V2, SOL / 10, fair), &|_| {}), err::BAD_ROUTE, "sell discriminator on a buy");
+    let mut dep = ops.clone();
+    dep[..8].copy_from_slice(&[242, 35, 198, 137, 82, 225, 242, 182]); // PumpSwap deposit
+    expect_err(run(dep, &|_| {}), err::BAD_ROUTE, "non-trade PumpSwap instruction");
+    expect_err(run(ops.clone(), &|r| r.truncate(16)), err::BAD_ROUTE, "too few accounts");
+    expect_err(run(ops.clone(), &|r| r[1] = AccountMeta::new(sw.thief, false)), err::BAD_ROUTE, "trader is not the vault");
+    expect_err(run(ops.clone(), &|r| r[3] = AccountMeta::new_readonly(other, false)), err::BAD_ROUTE, "pool of another mint");
+    // a thin pool the thief controls, priced far off, with a matching layout but foreign owner
+    expect_err(run(ops.clone(), &|r| r[7] = AccountMeta::new(thief_tok, false)), err::BAD_ROUTE, "pool base account not the pool's");
+    p.set_pool(&e, amm_pool_data(&sw.mint, &p.pool_tok, &p.pool_wsol, 0), sw.thief);
+    expect_err(run(ops.clone(), &|_| {}), err::BAD_ROUTE, "pool not owned by PumpSwap");
+    let mut d = amm_pool_data(&other, &p.pool_tok, &p.pool_wsol, 0);
+    p.set_pool(&e, d.clone(), pk(en::PUMP_SWAP));
+    expect_err(run(ops.clone(), &|_| {}), err::BAD_ROUTE, "pool base_mint differs");
+    d = amm_pool_data(&sw.mint, &p.pool_tok, &p.pool_wsol, 0);
+    d[en::amm::QUOTE_MINT..en::amm::QUOTE_MINT + 32].copy_from_slice(other.as_ref());
+    p.set_pool(&e, d, pk(en::PUMP_SWAP));
+    expect_err(run(ops.clone(), &|_| {}), err::BAD_ROUTE, "pool quoted in another token");
+    let mut d = amm_pool_data(&sw.mint, &p.pool_tok, &p.pool_wsol, 0);
+    d[0] ^= 1;
+    p.set_pool(&e, d, pk(en::PUMP_SWAP));
+    expect_err(run(ops.clone(), &|_| {}), err::BAD_ROUTE, "not a Pool account");
+    // legacy pool without virtual_quote_reserves (shorter account): reads as 0
+    p.set_pool(&e, amm_pool_data(&sw.mint, &p.pool_tok, &p.pool_wsol, 0)[..243].to_vec(), pk(en::PUMP_SWAP));
+    e.ok(&direct_ix(&e, &sw, a, ops.clone(), p.accounts(&sw)), "legacy short pool");
+    // route bit not granted
+    let r = rules_blob(rules::MODE_ANY, en::ROUTE_PUMP_FUN, 100, SOL, SOL, NOW + 3600, &[]);
+    let sw2 = Swap::new(&e, &r, Some(sw.mint));
+    let i = direct_ix(&e, &sw2, a, ops, p.accounts(&sw2));
+    expect_err(e.run(&i), err::ROUTE_NOT_ALLOWED, "PumpSwap not in the key's routes");
+}
+
+struct CurveMock {
+    curve: Pubkey,
+    curve_tok: Pubkey,
+    auth: (Pubkey, u8),
+}
+
+const CURVE_SOL: u64 = 30 * SOL;
+const CURVE_TOK: u64 = 1_073_000_000_000_000;
+
+fn curve_data(vq: u64, vt: u64, complete: bool, quote: &[u8; 32]) -> Vec<u8> {
+    let mut d = vec![0u8; 206];
+    d[..8].copy_from_slice(&en::pump::CURVE_DISC);
+    d[en::pump::VIRTUAL_TOKEN..en::pump::VIRTUAL_TOKEN + 8].copy_from_slice(&vt.to_le_bytes());
+    d[en::pump::VIRTUAL_QUOTE..en::pump::VIRTUAL_QUOTE + 8].copy_from_slice(&vq.to_le_bytes());
+    d[en::pump::COMPLETE] = complete as u8;
+    d[en::pump::QUOTE_MINT..en::pump::QUOTE_MINT + 32].copy_from_slice(quote);
+    d
+}
+
+impl CurveMock {
+    fn new(e: &Env, sw: &Swap) -> CurveMock {
+        let auth = pda(&[b"pool"], &pk(en::PUMP_FUN));
+        let curve_tok = e.token_acc(&sw.mint, &auth.0, 1 << 50);
+        let c = CurveMock { curve: Pubkey::new_unique(), curve_tok, auth };
+        c.set(e, curve_data(CURVE_SOL, CURVE_TOK, false, &[0; 32]), pk(en::PUMP_FUN));
+        c
+    }
+    fn set(&self, e: &Env, data: Vec<u8>, owner: Pubkey) {
+        e.put(&self.curve, Account { lamports: 100 * SOL, data, owner, executable: false, rent_epoch: 0 });
+    }
+    /// v3 layout: 1 base_mint, 2 quote_mint, 5 curve, 6 curve base ATA, 8 user,
+    /// 9 user base account, 16 (program slot) = mock pool authority
+    fn accounts(&self, sw: &Swap, user: Pubkey) -> Vec<AccountMeta> {
+        let tp = pk(en::TOKEN_PROGRAM);
+        let r = || AccountMeta::new_readonly(Pubkey::new_unique(), false);
+        vec![
+            r(),
+            AccountMeta::new_readonly(sw.mint, false),
+            AccountMeta::new_readonly(pk(en::WSOL_MINT), false),
+            AccountMeta::new_readonly(tp, false),
+            AccountMeta::new_readonly(tp, false),
+            AccountMeta::new(self.curve, false),
+            AccountMeta::new(self.curve_tok, false),
+            r(),
+            AccountMeta::new(user, false),
+            AccountMeta::new(sw.vtok, false),
+            r(),
+            r(),
+            r(),
+            r(),
+            AccountMeta::new_readonly(SYSTEM, false),
+            r(),
+            AccountMeta::new_readonly(self.auth.0, false),
+        ]
+    }
+    fn buy(&self, disc: [u8; 8], sol: u64, tokens: u64) -> Vec<u8> {
+        let mut o = disc.to_vec();
+        o.push(5); // native SOL from the user (temp PDA) to the curve
+        o.extend([8, 5]);
+        o.extend(sol.to_le_bytes());
+        o.extend(op_transfer(6, 9, 16, tokens, Some(self.auth.1)));
+        o
+    }
+    fn sell(&self, tokens: u64, sol: u64) -> Vec<u8> {
+        let mut o = en::pump::SELL_V3.to_vec();
+        o.extend(op_transfer(9, 6, 8, tokens, None));
+        o.push(6); // curve credits the user (vault) directly
+        o.extend([5, 8]);
+        o.extend(sol.to_le_bytes());
+        o
+    }
+}
+
+#[test]
+fn direct_pump_curve_native_sol_and_reserve_price() {
+    let e = Env::new();
+    let sw = Swap::new(&e, &direct_rules(), None);
+    let c = CurveMock::new(&e, &sw);
+    let buyer = c.accounts(&sw, sw.wsol.0);
+    let a = direct_args(side::BUY, en::ROUTE_PUMP_FUN, SOL);
+    let fair = fair_buy(CURVE_SOL, CURVE_TOK, SOL);
+
+    expect_err(e.run(&direct_ix(&e, &sw, a, c.buy(en::pump::BUY_V3, SOL, fair * 98 / 100), buyer.clone())), err::SLIPPAGE, "curve buy 2% under curve price");
+    // the curve may take at most amount_in: the temp PDA only holds that much
+    expect_fail(e.run(&direct_ix(&e, &sw, a, c.buy(en::pump::BUY_V3, SOL + 1, fair), buyer.clone())), "curve takes more SOL than amount_in");
+    let (v0, r0, t0) = (e.lamports(&sw.w.vault), e.lamports(&e.relayer), e.lamports(&e.treasury));
+    // spends 0.9 SOL of the 1 SOL budget (buy_exact_quote_in style partial use)
+    let part = SOL * 9 / 10;
+    let cu = e.ok(&direct_ix(&e, &sw, a, c.buy(en::pump::BUY_EXACT_QUOTE_IN_V3, part, fair_buy(CURVE_SOL, CURVE_TOK, part)), buyer.clone()), "curve buy, native SOL");
+    println!("session_swap pump.fun buy (native SOL): {cu} CU");
+    assert_eq!(e.lamports(&sw.w.vault), v0 - part - part / 100, "vault paid what the curve took + fee; rest returned");
+    assert_eq!(e.lamports(&sw.wsol.0), 0, "temp PDA empty");
+    assert_eq!(e.lamports(&e.relayer), r0, "relayer fronted no rent on native buys");
+    assert_eq!(e.lamports(&e.treasury), t0 + part / 100);
+    assert_eq!(e.tok(&sw.vtok), fair_buy(CURVE_SOL, CURVE_TOK, part));
+
+    // sell back (curve pays the vault directly; reserves from the curve account)
+    e.put(&c.curve, {
+        let mut acc = e.acc(&c.curve);
+        acc.data = curve_data(CURVE_SOL + part, CURVE_TOK - e.tok(&sw.vtok), false, &[0; 32]);
+        acc
+    });
+    let t = e.tok(&sw.vtok);
+    let fs = fair_sell(CURVE_SOL + part, CURVE_TOK - t, t);
+    let seller = c.accounts(&sw, sw.w.vault);
+    let s = direct_args(side::SELL, en::ROUTE_PUMP_FUN, t);
+    expect_err(e.run(&direct_ix(&e, &sw, s, c.sell(t, fs * 98 / 100), seller.clone())), err::SLIPPAGE, "curve sell 2% under curve price");
+    let v1 = e.lamports(&sw.w.vault);
+    let cu = e.ok(&direct_ix(&e, &sw, s, c.sell(t, fs), seller.clone()), "curve sell");
+    println!("session_swap pump.fun sell: {cu} CU");
+    assert_eq!(e.lamports(&sw.w.vault), v1 + fs - fs / 100);
+    assert_eq!(e.lamports(&e.relayer), r0, "relayer got its temp rent back");
+}
+
+#[test]
+fn direct_pump_curve_route_checks() {
+    let e = Env::new();
+    let sw = Swap::new(&e, &direct_rules(), None);
+    let c = CurveMock::new(&e, &sw);
+    let a = direct_args(side::BUY, en::ROUTE_PUMP_FUN, SOL / 10);
+    let ops = c.buy(en::pump::BUY_V3, SOL / 10, fair_buy(CURVE_SOL, CURVE_TOK, SOL / 10));
+    let run = |user: Pubkey, data: Vec<u8>, f: &dyn Fn(&mut Vec<AccountMeta>)| {
+        let mut r = c.accounts(&sw, user);
+        f(&mut r);
+        e.run(&direct_ix(&e, &sw, a, data, r))
+    };
+    let other = e.mint(6);
+    expect_err(run(sw.w.vault, ops.clone(), &|_| {}), err::BAD_ROUTE, "curve buy with the vault as payer");
+    expect_err(run(sw.thief, ops.clone(), &|_| {}), err::BAD_ROUTE, "curve buy with a foreign payer");
+    let mut legacy = ops.clone();
+    legacy[..8].copy_from_slice(&en::amm::BUY); // pump legacy `buy` (16 accounts, other layout)
+    expect_err(run(sw.wsol.0, legacy, &|_| {}), err::BAD_ROUTE, "legacy curve instruction");
+    let mut sell = ops.clone();
+    sell[..8].copy_from_slice(&en::pump::SELL_V3);
+    expect_err(run(sw.wsol.0, sell, &|_| {}), err::BAD_ROUTE, "sell discriminator on a buy");
+    expect_err(run(sw.wsol.0, ops.clone(), &|r| r.push(AccountMeta::new_readonly(SYSTEM, false))), err::BAD_ROUTE, "18 accounts");
+    expect_err(run(sw.wsol.0, ops.clone(), &|r| r[1] = AccountMeta::new_readonly(other, false)), err::BAD_ROUTE, "curve of another mint");
+    expect_err(run(sw.wsol.0, ops.clone(), &|r| r[2] = AccountMeta::new_readonly(other, false)), err::BAD_ROUTE, "non-SOL quote mint");
+    c.set(&e, curve_data(CURVE_SOL, CURVE_TOK, true, &[0; 32]), pk(en::PUMP_FUN));
+    expect_err(run(sw.wsol.0, ops.clone(), &|_| {}), err::BAD_ROUTE, "completed curve");
+    c.set(&e, curve_data(CURVE_SOL, CURVE_TOK, false, &other.to_bytes()), pk(en::PUMP_FUN));
+    expect_err(run(sw.wsol.0, ops.clone(), &|_| {}), err::BAD_ROUTE, "token-paired curve");
+    c.set(&e, curve_data(CURVE_SOL, CURVE_TOK, false, &[0; 32]), sw.thief);
+    expect_err(run(sw.wsol.0, ops.clone(), &|_| {}), err::BAD_ROUTE, "curve not owned by pump.fun");
+    c.set(&e, curve_data(CURVE_SOL, CURVE_TOK, false, &en::WSOL_MINT), pk(en::PUMP_FUN));
+    e.ok(&direct_ix(&e, &sw, a, ops, c.accounts(&sw, sw.wsol.0)), "curve with quote_mint = wSOL");
 }

@@ -9,15 +9,13 @@ import { ownedVault } from "./vaults.ts";
 import { userTier } from "./tiers.ts";
 import { compile, feeEstimate, type PendingTx } from "./chain.ts";
 import { minOutFor } from "./router.ts";
+import { NoAllowedRoute } from "./pump.ts";
 import { logError } from "./db.ts";
 import {
   ata, createAtaIdempotent, decodeSession, dailyLeft, MODE, ROUTE, SIDE, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, WSOL_MINT, VAULT,
 } from "../../../packages/enshrinc-sdk/src/index.ts";
 
 const day = () => Math.floor(Date.now() / 86_400_000);
-const routeEnabled = (s: { jupiter: boolean; pumpfun: boolean; pumpswap: boolean }, r: number) =>
-  (r === ROUTE.JUPITER && s.jupiter) || (r === ROUTE.PUMP_FUN && s.pumpfun) || (r === ROUTE.PUMP_SWAP && s.pumpswap);
-
 export interface QuoteBody { vault: string; sessionKey: string; mint: string; side: "buy" | "sell"; amount: string; slippageBps: number }
 
 export async function quote(c: Ctx, u: User, b: QuoteBody) {
@@ -51,10 +49,13 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
     if (!vaultInfo || BigInt(vaultInfo.lamports - rent) < amountIn) throw bad("Not enough SOL in the wallet");
   }
 
-  // --- route ---
-  const route = ROUTE.JUPITER; // direct pump.fun / PumpSwap routes land separately
-  if (!(r.routes & route)) throw ruleViolation("route_not_allowed", "The key does not allow this route");
-  if (!routeEnabled(s.routes, route)) throw paused("This swap route is disabled right now");
+  // --- route: direct pump.fun / PumpSwap when the token is there and allowed, else Jupiter ---
+  const enabled = (s.routes.jupiter ? ROUTE.JUPITER : 0) | (s.routes.pumpfun ? ROUTE.PUMP_FUN : 0) | (s.routes.pumpswap ? ROUTE.PUMP_SWAP : 0);
+  const allowed = r.routes & enabled;
+  if (!allowed) {
+    if (r.routes & ~enabled & ROUTE.ALL) throw paused("The swap routes this key allows are disabled right now");
+    throw ruleViolation("route_not_allowed", "The key does not allow this route");
+  }
   const tokenProgram = mintInfo.owner;
   const vaultToken = ata(vault, mint, tokenProgram);
   if (side === SIDE.SELL) {
@@ -64,8 +65,9 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
   const [wsol] = P.wsolPda(vault);
   let rt;
   try {
-    rt = await c.router.build({ vault, wsolPda: wsol, vaultToken, mint, tokenProgram, side: b.side, amountIn, slippageBps: b.slippageBps });
+    rt = await c.router.build({ vault, wsolPda: wsol, vaultToken, mint, tokenProgram, side: b.side, amountIn, slippageBps: b.slippageBps, routes: allowed });
   } catch (e) {
+    if (e instanceof NoAllowedRoute) throw ruleViolation("route_not_allowed", "This token is not on a route the key allows (pump.fun curve / PumpSwap only)");
     await logError(c.db, "swap_route", e);
     throw new ApiError(502, "no_route", `No route for this trade: ${String((e as Error).message).slice(0, 160)}`);
   }
@@ -75,25 +77,26 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
 
   const t = await userTier(c, u);
   const ix = P.sessionSwap({
-    sessionKey: key, relayer: c.chain.relayer.publicKey, treasury: await treasury(c), vault, vaultToken, mint, side, route,
+    sessionKey: key, relayer: c.chain.relayer.publicKey, treasury: await treasury(c), vault, vaultToken, mint, side, route: rt.route,
     feeBps: t.tier.feeBps, amountIn, minOut, quoteOut: rt.quoteOut, routeKeys: rt.routeKeys, routeData: rt.routeData,
   });
   const ataIx = createAtaIdempotent(c.chain.relayer.publicKey, vault, mint, tokenProgram);
-  const m = await compile(c.chain, [ataIx, ix], { cu: rt.cu, priority: s.relayer.priorityMicroLamports, luts: rt.luts });
+  const m = await compile(c.chain, [ataIx, ...(rt.pre ?? []), ix], { cu: rt.cu, priority: s.relayer.priorityMicroLamports, luts: rt.luts });
   const bytes = m.serialize();
   if (bytes.length + 1 + 64 * m.header.numRequiredSignatures > 1232) throw new ApiError(502, "no_route", "Route too large for one transaction; try a smaller amount");
   const hasAta = await c.chain.conn.getAccountInfo(vaultToken);
-  const est = feeEstimate(m, rt.cu, s.relayer.priorityMicroLamports) + (hasAta ? 0 : 2_039_280);
+  const ataRent = hasAta ? 0 : await c.chain.conn.getMinimumBalanceForRentExemption(tokenProgram.equals(TOKEN_PROGRAM) ? 165 : 170);
+  const est = feeEstimate(m, rt.cu, s.relayer.priorityMicroLamports) + ataRent + (rt.preLamports ?? 0);
   const ptx = await c.relay.park({
     kind: "swap", userId: u.id, vault: b.vault, message: Buffer.from(bytes).toString("base64"), signers: [key.toBase58()], estimateLamports: est,
-    meta: { sessionKey: key.toBase58(), mint: b.mint, side: b.side, amountIn: b.amount, quoteOut: rt.quoteOut.toString() },
+    meta: { sessionKey: key.toBase58(), mint: b.mint, side: b.side, amountIn: b.amount, quoteOut: rt.quoteOut.toString(), route: rt.route },
   });
   const feeBase = side === SIDE.BUY ? amountIn : rt.quoteOut;
   return {
     tx: { id: ptx.id, message: ptx.message, signers: ptx.signers },
     quote: {
       side: b.side, mint: b.mint, inAmount: amountIn.toString(), outAmount: rt.quoteOut.toString(), minOut: minOut.toString(),
-      priceImpactPct: rt.priceImpactPct, route: rt.labels, feeBps: t.tier.feeBps, platformFeeLamports: ((feeBase * BigInt(t.tier.feeBps)) / 10_000n).toString(),
+      priceImpactPct: rt.priceImpactPct, route: rt.labels, routeId: rt.route, feeBps: t.tier.feeBps, platformFeeLamports: ((feeBase * BigInt(t.tier.feeBps)) / 10_000n).toString(),
       expiresInSec: s.swap.maxQuoteAgeSec,
     },
   };

@@ -249,7 +249,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
       response: {
         200: obj({
           tx: TxToSign,
-          quote: obj({ side: str(), mint: str(), inAmount: str(), outAmount: str(), minOut: str(), priceImpactPct: num(), route: arr(str()), feeBps: int(), platformFeeLamports: str(), expiresInSec: int() }),
+          quote: obj({ side: str(), mint: str(), inAmount: str(), outAmount: str(), minOut: str(), priceImpactPct: num(), route: arr(str()), routeId: int("1 Jupiter, 2 pump.fun curve, 4 PumpSwap"), feeBps: int(), platformFeeLamports: str(), expiresInSec: int() }),
         }),
         ...errors,
       },

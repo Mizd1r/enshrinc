@@ -3,7 +3,7 @@
 // vault's output. The relayer still validates the quote so a stolen session key cannot get a
 // bad price through us (the program enforces min_out against quote_out within the key's
 // slippage; the quote itself comes from here, never from the client).
-import { PublicKey, type AccountMeta, type AddressLookupTableAccount, type Connection } from "@solana/web3.js";
+import { PublicKey, type AccountMeta, type AddressLookupTableAccount, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { ata, WSOL_MINT, ROUTE } from "../../../packages/enshrinc-sdk/src/index.ts";
 
 export interface RouteRequest {
@@ -15,6 +15,8 @@ export interface RouteRequest {
   side: "buy" | "sell";
   amountIn: bigint;
   slippageBps: number;
+  /** ROUTE bitmask the key and the admin settings allow for this trade. */
+  routes: number;
 }
 export interface Route {
   route: number; // ROUTE.*
@@ -25,6 +27,9 @@ export interface Route {
   priceImpactPct: number;
   labels: string[];
   cu: number;
+  /** Extra instructions before session_swap and the rent they cost the relayer. */
+  pre?: TransactionInstruction[];
+  preLamports?: number;
 }
 export interface RouteBuilder {
   build(r: RouteRequest): Promise<Route>;

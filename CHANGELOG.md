@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follo
 
 ## [Unreleased]
 
+### Added
+- **Direct pump.fun and PumpSwap routes** in `session_swap` (`ROUTE_PUMP_FUN`, `ROUTE_PUMP_SWAP`):
+  pump.fun v3 curve trades (`buy_v3`, `buy_exact_quote_in_v3`, `sell_v3`) on SOL-paired coins and
+  PumpSwap v1/v2 trades on SOL-quoted pools. The program reads the curve / pool reserves in the same
+  instruction (PumpSwap: vault balance + signed `virtual_quote_reserves`) and rejects a fill worse than
+  constant product from those reserves less the top pump fee tier (125 bps) and the key's max slippage.
+  Curve buys pay native SOL from the temp PDA `["wsol", vault]`. New error 33 `BAD_ROUTE`.
+- API: route selection prefers a direct route when the token is on a curve / canonical PumpSwap pool and the
+  key + admin allow it, otherwise Jupiter; the relayer creates pump volume accumulators; quote has `routeId`.
+- Tests: mock venues in Mollusk (price rule, route checks), the real pump.fun / PumpSwap programs on a
+  mainnet fork in Mollusk (`tests/fork`, `--test fork`), and an API end-to-end run on a cloned validator
+  (`scripts/pump-fork.sh`).
+
 ## [0.1.0] — 2026-12-10
 
 First public release: the SHRINCS core and the vault program.

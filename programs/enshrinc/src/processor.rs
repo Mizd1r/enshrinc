@@ -497,23 +497,85 @@ fn token_cpi(tp: &AccountView, data: &[u8], metas: &[InstructionAccount], views:
 const MAX_ROUTE: usize = 64;
 
 #[inline(never)]
-fn route_cpi(router: &AccountView, vault: &AccountView, route: &[AccountView], data: &[u8]) -> ProgramResult {
+fn route_cpi(router: &AccountView, vault: &AccountView, route: &[AccountView], data: &[u8], payer: Option<(&AccountView, &[Seed])>) -> ProgramResult {
     req!(route.len() <= MAX_ROUTE, err::BAD_INSTRUCTION);
     let mut metas = [const { MaybeUninit::<InstructionAccount>::uninit() }; MAX_ROUTE];
     for (m, x) in metas.iter_mut().zip(route) {
-        let is_vault = x.address() == vault.address();
-        m.write(InstructionAccount::new(x.address(), x.is_writable(), x.is_signer() || is_vault));
+        let pda_signer = x.address() == vault.address() || payer.is_some_and(|(p, _)| x.address() == p.address());
+        m.write(InstructionAccount::new(x.address(), x.is_writable(), x.is_signer() || pda_signer));
     }
     // SAFETY: the first route.len() entries were initialised above.
     let metas = unsafe { core::slice::from_raw_parts(metas.as_ptr() as *const InstructionAccount, route.len()) };
     let ix = InstructionView { program_id: router.address(), data, accounts: metas };
-    with_vault_signer(vault, |sg| route_invoke(&ix, route, sg))
+    with_vault_signer(vault, |sg| match payer {
+        Some((_, seeds)) => route_invoke(&ix, route, &[sg[0].clone(), Signer::from(seeds)]),
+        None => route_invoke(&ix, route, sg),
+    })
 }
 
 /// Separate frame: the CPI account array alone is ~3.5 KB of stack.
 #[inline(never)]
 fn route_invoke(ix: &InstructionView, route: &[AccountView], sg: &[Signer]) -> ProgramResult {
     invoke_signed_with_bounds::<MAX_ROUTE, _>(ix, route, sg)
+}
+
+/// Amount of an SPL Token / Token-2022 account (any owner).
+fn token_amount(t: &AccountView) -> Result<u64, ProgramError> {
+    let o = t.owner();
+    req!(*o.as_array() == TOKEN_PROGRAM || *o.as_array() == TOKEN_2022_PROGRAM, err::BAD_ROUTE);
+    let d = data(t);
+    req!(d.len() >= token_acc::LEN, err::BAD_ROUTE);
+    Ok(rd_u64(d, token_acc::AMOUNT))
+}
+
+/// Direct routes: check the router instruction is a plain trade of `mint` against SOL on
+/// the venue it names, and return that venue's pre-trade reserves `(sol, token)`.
+/// pump itself enforces that the curve is `["bonding-curve", base_mint]` and that the pool
+/// token accounts are the pool's; we pin base_mint, quote mint and the trader.
+#[inline(never)]
+fn direct_reserves(route: u8, sd: u8, ra: &[AccountView], d: &[u8], m: &[u8; 32], vault: &AccountView, wsol: &AccountView) -> Result<(u64, u64), ProgramError> {
+    req!(d.len() >= 8, err::BAD_ROUTE);
+    let disc: &[u8] = &d[..8];
+    if route == ROUTE_PUMP_FUN {
+        let ok = if sd == side::BUY { disc == pump::BUY_V3 || disc == pump::BUY_EXACT_QUOTE_IN_V3 } else { disc == pump::SELL_V3 };
+        req!(ok && ra.len() == pump::N_ACCOUNTS, err::BAD_ROUTE);
+        req!(key(&ra[pump::A_BASE_MINT]) == m && *key(&ra[pump::A_QUOTE_MINT]) == WSOL_MINT, err::BAD_ROUTE);
+        // SOL-paired curves pay native SOL from the signer: on buys that is the temp PDA
+        // (still a plain system account), on sells the curve credits the vault directly.
+        let user = if sd == side::BUY { wsol } else { vault };
+        req!(ra[pump::A_USER].address() == user.address(), err::BAD_ROUTE);
+        let c = &ra[pump::A_CURVE];
+        req!(c.owned_by(&Address::new_from_array(PUMP_FUN)), err::BAD_ROUTE);
+        let cd = data(c);
+        req!(cd.len() >= pump::QUOTE_MINT + 32 && cd[..8] == pump::CURVE_DISC && cd[pump::COMPLETE] == 0, err::BAD_ROUTE);
+        let q = rd_32(cd, pump::QUOTE_MINT);
+        req!(*q == SYSTEM_PROGRAM || *q == WSOL_MINT, err::BAD_ROUTE);
+        Ok((rd_u64(cd, pump::VIRTUAL_QUOTE), rd_u64(cd, pump::VIRTUAL_TOKEN)))
+    } else {
+        let ok = if sd == side::BUY {
+            disc == amm::BUY_V2 || disc == amm::BUY_EXACT_QUOTE_IN_V2 || disc == amm::BUY || disc == amm::BUY_EXACT_QUOTE_IN
+        } else {
+            disc == amm::SELL_V2 || disc == amm::SELL
+        };
+        req!(ok && ra.len() >= amm::MIN_ACCOUNTS, err::BAD_ROUTE);
+        req!(ra[amm::A_USER].address() == vault.address(), err::BAD_ROUTE);
+        req!(key(&ra[amm::A_BASE_MINT]) == m && *key(&ra[amm::A_QUOTE_MINT]) == WSOL_MINT, err::BAD_ROUTE);
+        let p = &ra[amm::A_POOL];
+        req!(p.owned_by(&Address::new_from_array(PUMP_SWAP)), err::BAD_ROUTE);
+        let pd = data(p);
+        req!(pd.len() >= amm::POOL_QUOTE + 32 && pd[..8] == amm::POOL_DISC, err::BAD_ROUTE);
+        req!(rd_32(pd, amm::BASE_MINT) == m && *rd_32(pd, amm::QUOTE_MINT) == WSOL_MINT, err::BAD_ROUTE);
+        let (pb, pq) = (&ra[amm::A_POOL_BASE], &ra[amm::A_POOL_QUOTE]);
+        req!(rd_32(pd, amm::POOL_BASE) == key(pb) && rd_32(pd, amm::POOL_QUOTE) == key(pq), err::BAD_ROUTE);
+        let base = token_amount(pb)?;
+        let vq = if pd.len() >= amm::VIRTUAL_QUOTE + 16 {
+            i128::from_le_bytes(pd[amm::VIRTUAL_QUOTE..amm::VIRTUAL_QUOTE + 16].try_into().unwrap())
+        } else {
+            0
+        };
+        let quote = u64::try_from(token_amount(pq)? as i128 + vq).map_err(|_| e(err::BAD_ROUTE))?;
+        Ok((quote, base))
+    }
 }
 
 fn bps(x: u64, b: u16) -> u64 {
@@ -587,6 +649,10 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
 
     // --- accounts the router may touch ---
     let vk = *key(vault);
+    // pump.fun curve buys spend native SOL from a system-owned signer: the temp PDA, which
+    // then stays a plain system account instead of becoming a wSOL token account.
+    let native = route == ROUTE_PUMP_FUN && sd == side::BUY;
+    let venue = if route == ROUTE_JUPITER { None } else { Some(direct_reserves(route, sd, route_accs, router_data, m, vault, wsol)?) };
     req!(*key(tp) == TOKEN_PROGRAM && *key(wsol_mint) == WSOL_MINT, err::BAD_ACCOUNT);
     let t0 = check_token_acc(vtok, m, &vk)?;
     for x in route_accs {
@@ -616,9 +682,9 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
         req!(vault.lamports() >= vault_rent, err::INSUFFICIENT_FUNDS);
         sys_transfer(wsol, vault, 0, &wsg)?;
     }
-    sys_transfer(relayer, wsol, wsol_rent, &[])?;
-    sys_space_owner(wsol, token_acc::LEN, &TOKEN_PROGRAM, &wsg)?;
-    {
+    if !native {
+        sys_transfer(relayer, wsol, wsol_rent, &[])?;
+        sys_space_owner(wsol, token_acc::LEN, &TOKEN_PROGRAM, &wsg)?;
         let mut x = [0u8; 33];
         x[0] = 18; // InitializeAccount3
         x[1..].copy_from_slice(&vk);
@@ -626,13 +692,17 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
         token_cpi(tp, &x, &metas, &[wsol, wsol_mint], &[])?;
     }
 
-    // --- the swap: router runs with the vault as signer ---
-    route_cpi(router, vault, route_accs, router_data)?;
+    // --- the swap: router runs with the vault (and, for native buys, the temp PDA) as signer ---
+    route_cpi(router, vault, route_accs, router_data, if native { Some((wsol, &wseeds[..])) } else { None })?;
 
     // --- settle: everything comes back to the vault ---
     let t1 = check_token_acc(vtok, m, &vk)?;
-    check_token_acc(wsol, &WSOL_MINT, &vk)?;
-    {
+    if native {
+        // Unspent SOL back to the vault; the PDA ends empty (and is gone after the tx).
+        sys_transfer(wsol, vault, wsol.lamports(), &wsg)?;
+        req!(wsol.lamports() == 0 && wsol.owned_by(&Address::new_from_array(SYSTEM_PROGRAM)) && wsol.data_len() == 0, err::TOKEN_ACCOUNT_TAMPERED);
+    } else {
+        check_token_acc(wsol, &WSOL_MINT, &vk)?;
         // CloseAccount: wSOL balance + rent -> vault, then give the relayer its rent back.
         let metas = [
             InstructionAccount::writable(wsol.address()),
@@ -647,15 +717,23 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     if sd == side::BUY {
         let lost = s0.saturating_sub(s1);
         req!(lost <= amount_in, err::OVERSPENT);
-        req!(t1.saturating_sub(t0) >= min_out, err::SLIPPAGE);
+        let got = t1.saturating_sub(t0);
+        req!(got >= min_out, err::SLIPPAGE);
+        if let Some((sr, tr)) = venue {
+            req!(venue_price_ok(sd, sr, tr, lost, got, slip), err::SLIPPAGE);
+        }
         sol_moved = lost;
         fee = bps(lost, fee_bps);
         let st = spent_today + lost;
         s[session::SPENT_TODAY..session::SPENT_TODAY + 8].copy_from_slice(&st.to_le_bytes());
     } else {
-        req!(t0.checked_sub(t1).ok_or(e(err::OVERSPENT))? <= amount_in, err::OVERSPENT);
+        let sold = t0.checked_sub(t1).ok_or(e(err::OVERSPENT))?;
+        req!(sold <= amount_in, err::OVERSPENT);
         let out = s1.checked_sub(s0).ok_or(e(err::SLIPPAGE))?;
         req!(out >= min_out, err::SLIPPAGE);
+        if let Some((sr, tr)) = venue {
+            req!(venue_price_ok(sd, sr, tr, out, sold, slip), err::SLIPPAGE);
+        }
         sol_moved = out;
         fee = bps(out, fee_bps);
     }

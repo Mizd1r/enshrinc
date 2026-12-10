@@ -53,7 +53,7 @@ export const DEFAULTS: Settings = {
     dailyBudgetLamports: 500_000_000, perUserDailyTx: 300, perSessionDailyTx: 200, perIpPerMinute: 120,
     vaultCreatesPerUserPerDay: 3, priorityMicroLamports: 20_000, lowBalanceAlertLamports: 200_000_000,
   },
-  routes: { jupiter: true, pumpfun: false, pumpswap: false },
+  routes: { jupiter: true, pumpfun: true, pumpswap: true },
   pause: { trading: false, deposits: false },
   features: { launch: "off", lend: "off", stealth: "off" },
   swap: { maxQuoteAgeSec: 30, maxPriceImpactPct: 25 },

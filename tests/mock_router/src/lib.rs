@@ -3,8 +3,13 @@
 //!   2 Approve   src delegate owner amount:u64
 //!   3 SetOwner  acc owner new_owner
 //!   4 Close     acc dest owner
-//! Indices refer to this instruction's accounts; account 0 is the token program.
+//!   5 SysTransfer from to amount:u64   (system transfer; `from` must already be a signer)
+//!   6 Lamports    from to amount:u64   (direct move out of an account this program owns)
+//! Indices refer to this instruction's accounts. The token program is the first SPL Token
+//! account in the list (account 0 if there is none).
 //! `pda = 1` signs the authority as this program's PDA ["pool", bump] (bump = next byte).
+//! Data may start with an 8-byte discriminator (first byte > 6), which is skipped, so the
+//! same mock can stand in for pump.fun / PumpSwap at their addresses.
 #![no_std]
 #[cfg(any(target_os = "solana", target_arch = "bpf"))]
 mod p {
@@ -23,8 +28,11 @@ mod p {
     }
 
     pub fn process(_pid: &Address, a: &mut [AccountView], d: &[u8]) -> ProgramResult {
-        let tp = &a[0];
-        let mut i = 0;
+        const TOKEN: [u8; 32] = [
+            6, 221, 246, 225, 215, 101, 161, 147, 217, 203, 225, 70, 206, 235, 121, 172, 28, 180, 133, 237, 95, 91, 55, 145, 58, 140, 245, 133, 126, 255, 0, 169,
+        ];
+        let tp = a.iter().find(|x| *x.address().as_array() == TOKEN).unwrap_or(&a[0]);
+        let mut i = if d.first().is_some_and(|&b| b > 6) { 8 } else { 0 };
         while i < d.len() {
             let op = d[i];
             match op {
@@ -68,6 +76,23 @@ mod p {
                     let m = [InstructionAccount::writable(acc.address()), InstructionAccount::writable(dst.address()), InstructionAccount::readonly_signer(o.address())];
                     invoke_signed(&InstructionView { program_id: tp.address(), data: &[9], accounts: &m }, &[acc, dst, o], &[])?;
                     i += 4;
+                }
+                5 => {
+                    let (f, t) = (&a[d[i + 1] as usize], &a[d[i + 2] as usize]);
+                    let mut x = [0u8; 12];
+                    x[0] = 2;
+                    x[4..12].copy_from_slice(&u64at(d, i + 3).to_le_bytes());
+                    let m = [InstructionAccount::writable_signer(f.address()), InstructionAccount::writable(t.address())];
+                    let sys = Address::new_from_array([0; 32]);
+                    invoke_signed(&InstructionView { program_id: &sys, data: &x, accounts: &m }, &[f, t], &[])?;
+                    i += 11;
+                }
+                6 => {
+                    let (mut f, mut t) = (a[d[i + 1] as usize], a[d[i + 2] as usize]);
+                    let amt = u64at(d, i + 3);
+                    f.set_lamports(f.lamports() - amt);
+                    t.set_lamports(t.lamports() + amt);
+                    i += 11;
                 }
                 _ => return Err(ProgramError::InvalidInstructionData),
             }

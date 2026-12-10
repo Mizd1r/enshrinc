@@ -129,8 +129,11 @@ A signature for one program, one vault, one action and one nonce cannot be repla
 | Allowed routes | bitmask over Jupiter v6, pump.fun, PumpSwap; router program id must match |
 | Per-trade cap, daily cap (lamports) | `amount_in ≤ per_trade`, `spent_today + amount_in ≤ daily` |
 | Max slippage | `min_out ≥ quote × (1 − slippage)` |
+| Venue price (pump.fun curve, PumpSwap) | the program reads the curve / pool reserves in the same instruction; the fill must be ≥ constant product from those reserves, minus the top pump fee tier (1.25 %), minus the key's slippage |
 | Expiry | `now < expires_at` |
 | Platform fee | `≤ MAX_FEE_BPS` = 1 %, hard-coded; the admin cannot raise it |
+
+**Direct pump.fun / PumpSwap routes.** Besides Jupiter, `session_swap` can trade straight on a pump.fun bonding curve (v3 trades) or a SOL-quoted PumpSwap pool (v2 trades). The program accepts only those trade instructions, pins the mint, the SOL quote mint, the trader account and (PumpSwap) the pool's own token accounts, and prices the fill against the venue's reserves itself, so neither the relayer's quote nor the router's own minimum is trusted. SOL-paired curves take native SOL from the signer: on curve buys the trader is the temp PDA `["wsol", vault]`, which holds exactly `amount_in` and is emptied back into the vault afterwards.
 
 The program also compares the vault's balances **before and after** the swap: everything the router returns must land back in the vault, and the only lamports that may leave are `amount_in` and the capped fee. The router never sees the relayer, foreign token accounts or other program state accounts. The guardian can **revoke** a session key at any time, but can never create one or move funds.
 
@@ -161,7 +164,8 @@ enshrinc/
 │   └── enshrinc-sdk/         TypeScript SDK: instruction builders, PDAs, message encoding
 ├── tests/
 │   ├── wallet/               Mollusk tests: CU table, attack cases, session swaps
-│   └── mock_router/          Test router loaded at the Jupiter program id
+│   ├── mock_router/          Test router loaded at the Jupiter / pump.fun / PumpSwap ids
+│   └── fork/                 Mainnet fork fixtures for the real pump.fun / PumpSwap programs
 ├── vectors/                  BIP test vectors (fingerprints match the BIP repo)
 ├── scripts/                  test-all.sh, localnet-e2e.sh, e2e.ts
 └── docs/                     Spec notes, phase-0 results, GitHub artwork
@@ -187,6 +191,12 @@ npm ci && node packages/shrincs-js/test.ts
 (cd tests/mock_router   && cargo build-sbf --arch v3)
 cargo test --release -p wallet-tests --test program -- --nocapture --test-threads=1
 
+# Direct routes against the real pump.fun / PumpSwap programs (mainnet fork in Mollusk):
+node tests/fork/dump.ts <mainnet-rpc>        # clones the programs + a live curve and pool
+cargo test --release -p wallet-tests --test fork -- --nocapture --test-threads=1
+# ... and end to end through the API on solana-test-validator with the same clones
+MAINNET_RPC=<mainnet-rpc> bash scripts/pump-fork.sh
+
 # Everything above in one go
 bash scripts/test-all.sh
 
@@ -194,7 +204,7 @@ bash scripts/test-all.sh
 bash scripts/localnet-e2e.sh
 ```
 
-CI runs the same steps on every push and fails if `enshrinc.so` grows beyond **200 KB** (deploy-cost budget).
+CI runs the same steps on every push (fork tests skip without fixtures) and fails if `enshrinc.so` grows beyond **200 KB** (deploy-cost budget).
 
 ## Program address and verified build
 
@@ -211,7 +221,7 @@ After the mainnet deployment the build will be verified with [`solana-verify`](h
 - [x] Vault program on Pinocchio: SigBuffer, on-chain leaf counter, nonce, SOL/SPL withdrawals (62.8 KB)
 - [x] Session keys with on-chain limits; `session_swap` via Jupiter with before/after balance checks
 - [x] TypeScript SDK + live localnet end-to-end
-- [ ] Direct pump.fun / PumpSwap routes
+- [x] Direct pump.fun / PumpSwap routes with on-chain reserve price check
 - [ ] Web app at [app.enshrinc.com](https://app.enshrinc.com) (key in the browser, guardian login)
 - [ ] Relayer, indexer, admin and monitoring
 - [ ] Mainnet deployment + verified build

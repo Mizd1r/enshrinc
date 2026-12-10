@@ -9,7 +9,8 @@ import { classify } from "../src/indexer.ts";
 import { memoryKV } from "../src/kv.ts";
 import { Relay } from "../src/chain.ts";
 import { tokenChart } from "../src/chart.ts";
-import { Enshrinc, ata, actionMessage, actionFromJson, ACTION, IX, WSOL_MINT, u64, cat } from "../../../packages/enshrinc-sdk/src/index.ts";
+import { Enshrinc, ata, actionMessage, actionFromJson, ACTION, IX, WSOL_MINT, u64, cat, venueIdealOut, ROUTE, SIDE } from "../../../packages/enshrinc-sdk/src/index.ts";
+import { routerChain, NoAllowedRoute } from "../src/pump.ts";
 
 const PID = "HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT";
 const pk = () => Keypair.generate().publicKey;
@@ -238,4 +239,29 @@ test("settings validation: every admin-writable key", () => {
   no("launch", { buybackPct: 101 }, /0\.\.100/);
   no("nope" as any, {}, /unknown/);
   assert.equal(masked({ ...DEFAULTS, alerts: { ...DEFAULTS.alerts, telegramBotToken: "secret" } }).alerts.telegramBotToken, "********");
+});
+
+test("direct routes: venueIdealOut mirrors the program and sits just under pump's real fill", () => {
+  // real pump.fun v3 buy on a cloned mainnet curve (tests/wallet/tests/fork.rs): 0.05 SOL in
+  const out = venueIdealOut(SIDE.BUY, 64_592_935_627n, 498_351_719_675_409n, 50_000_000n);
+  const pumpGave = 380_709_743_643n;
+  assert.ok(out <= pumpGave && pumpGave - out < pumpGave / 100_000n, `${out} vs ${pumpGave}`);
+  // same integer formula as state.rs (fees on top for buys, off the output for sells, 2 lamports slack)
+  const x = (50_000_000n * 10_000n) / 10_125n - 2n;
+  assert.equal(out, (498_351_719_675_409n * x) / (64_592_935_627n + x));
+  const sell = venueIdealOut(SIDE.SELL, 30_000_000_000n, 1_073_000_000_000_000n, 1_000_000_000_000n);
+  const gross = (30_000_000_000n * 1_000_000_000_000n) / (1_073_000_000_000_000n + 1_000_000_000_000n);
+  assert.equal(sell, (gross * 9_875n) / 10_000n - 2n);
+  assert.equal(venueIdealOut(SIDE.BUY, 0n, 0n, 1n), 0n);
+});
+
+test("route chain: direct first when allowed, Jupiter fallback, clear error for direct-only keys", async () => {
+  const jup = { build: async () => ({ route: ROUTE.JUPITER }) as any };
+  const none = { build: async () => null, findVenue: async () => null } as any;
+  const curve = { build: async (r: any) => (r.routes & ROUTE.PUMP_FUN ? ({ route: ROUTE.PUMP_FUN }) as any : null), findVenue: async () => null } as any;
+  const req = (routes: number) => ({ routes } as any);
+  assert.equal((await routerChain(curve, jup).build(req(ROUTE.ALL))).route, ROUTE.PUMP_FUN);
+  assert.equal((await routerChain(curve, jup).build(req(ROUTE.JUPITER))).route, ROUTE.JUPITER);
+  assert.equal((await routerChain(none, jup).build(req(ROUTE.ALL))).route, ROUTE.JUPITER);
+  await assert.rejects(routerChain(none, jup).build(req(ROUTE.PUMP_FUN | ROUTE.PUMP_SWAP)), NoAllowedRoute);
 });

@@ -45,7 +45,27 @@ export const ERRORS: Record<number, string> = {
   24: "Over the per-trade limit", 25: "Over the daily limit", 26: "Slippage: output below the minimum",
   27: "Fee above cap", 28: "Route touches a protected account", 29: "Router spent more than allowed",
   30: "Token account was tampered with", 31: "Bad PDA", 32: "Math overflow",
+  33: "This pump.fun / PumpSwap route is not supported for this token",
 };
+
+/** Direct routes: worst-case venue fee the program allows for (state.rs VENUE_FEE_CAP_BPS). */
+export const VENUE_FEE_CAP_BPS = 125n;
+/**
+ * Mirror of state.rs `venue_ideal_out`: the program's reference output for a direct
+ * pump.fun / PumpSwap trade from the venue's pre-trade reserves. BUY: lamports in -> tokens,
+ * SELL: tokens in -> lamports. Relayers quote with this so quote_out matches the on-chain rule.
+ */
+export function venueIdealOut(side: number, solRes: bigint, tokRes: bigint, amountIn: bigint): bigint {
+  const max1 = (x: bigint) => (x > 0n ? x : 1n);
+  if (side === SIDE.BUY) {
+    let x = (amountIn * 10_000n) / (10_000n + VENUE_FEE_CAP_BPS) - 2n;
+    if (x < 0n) x = 0n;
+    return (tokRes * x) / max1(solRes + x);
+  }
+  const gross = (solRes * amountIn) / max1(tokRes + amountIn);
+  const out = (gross * (10_000n - VENUE_FEE_CAP_BPS)) / 10_000n - 2n;
+  return out > 0n ? out : 0n;
+}
 
 const enc = new TextEncoder();
 const SEED = { CONFIG: enc.encode("config"), VAULT: enc.encode("vault"), SIGBUF: enc.encode("sigbuf"), SESSION: enc.encode("session"), WSOL: enc.encode("wsol") };

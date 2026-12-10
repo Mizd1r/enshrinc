@@ -3,7 +3,7 @@
 // node apps/api/test/jupiter-dryrun.ts <mainnet-rpc>
 import { Connection, Keypair, PublicKey, TransactionMessage, ComputeBudgetProgram } from "@solana/web3.js";
 import { jupiterRouter } from "../src/router.ts";
-import { Enshrinc, ata, createAtaIdempotent, WSOL_MINT, TOKEN_PROGRAM, TOKEN_2022_PROGRAM } from "../../../packages/enshrinc-sdk/src/index.ts";
+import { Enshrinc, ata, createAtaIdempotent, WSOL_MINT, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ROUTE } from "../../../packages/enshrinc-sdk/src/index.ts";
 
 const conn = new Connection(process.argv[2], "confirmed");
 const P = new Enshrinc(new PublicKey("HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT"));
@@ -24,7 +24,7 @@ for (const m of mints) {
   for (const side of ["buy", "sell"] as const) {
     try {
       const amountIn = side === "buy" ? 50_000_000n : 1_000_000n;
-      const r = await router.build({ vault, wsolPda: wsol, vaultToken: vtok, mint, tokenProgram: tp, side, amountIn, slippageBps: 100 });
+      const r = await router.build({ vault, wsolPda: wsol, vaultToken: vtok, mint, tokenProgram: tp, side, amountIn, slippageBps: 100, routes: ROUTE.JUPITER });
       const ix = P.sessionSwap({ sessionKey: sk, relayer, treasury: Keypair.generate().publicKey, vault, vaultToken: vtok, mint, side: side === "buy" ? 0 : 1, route: r.route, feeBps: 100, amountIn, minOut: 1n, quoteOut: r.quoteOut, routeKeys: r.routeKeys, routeData: r.routeData });
       const msg = new TransactionMessage({ payerKey: relayer, recentBlockhash: "11111111111111111111111111111111", instructions: [
         ComputeBudgetProgram.setComputeUnitLimit({ units: r.cu }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 20000 }), createAtaIdempotent(relayer, vault, mint, tp), ix,

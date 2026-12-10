@@ -32,6 +32,60 @@ pub const ROUTE_PUMP_FUN: u8 = 2;
 pub const ROUTE_PUMP_SWAP: u8 = 4;
 pub const ROUTES_ALL: u8 = 7;
 
+/// Direct routes (pump.fun curve, PumpSwap): the program reads the venue's reserves before
+/// the swap and rejects an execution worse than constant-product from those reserves,
+/// less at most `VENUE_FEE_CAP_BPS` venue fees, less the key's max slippage.
+/// 125 bps = the highest pump.fun fee tier for SOL-paired coins on both venues
+/// (curve 95 protocol + 30 creator; PumpSwap 2 LP + 93 protocol + 30 creator).
+/// If pump raises fees above this, direct trades fail closed (Jupiter still works).
+pub const VENUE_FEE_CAP_BPS: u64 = 125;
+
+/// pump.fun bonding curve: trade instructions accepted on `ROUTE_PUMP_FUN` (v3, 17 accounts:
+/// 1 base_mint, 2 quote_mint, 5 bonding_curve, 8 user), and the `BondingCurve` layout.
+pub mod pump {
+    pub const BUY_V3: [u8; 8] = [7, 5, 29, 196, 245, 23, 101, 80];
+    pub const BUY_EXACT_QUOTE_IN_V3: [u8; 8] = [225, 247, 80, 30, 213, 179, 132, 136];
+    pub const SELL_V3: [u8; 8] = [28, 146, 222, 119, 38, 196, 105, 213];
+    pub const N_ACCOUNTS: usize = 17;
+    pub const A_BASE_MINT: usize = 1;
+    pub const A_QUOTE_MINT: usize = 2;
+    pub const A_CURVE: usize = 5;
+    pub const A_USER: usize = 8;
+    pub const CURVE_DISC: [u8; 8] = [23, 183, 248, 55, 96, 216, 172, 96];
+    pub const VIRTUAL_TOKEN: usize = 8;
+    pub const VIRTUAL_QUOTE: usize = 16;
+    pub const COMPLETE: usize = 48;
+    /// `Pubkey::default()` for SOL-paired coins.
+    pub const QUOTE_MINT: usize = 83;
+}
+
+/// PumpSwap: v1 (`buy`, `buy_exact_quote_in`, `sell`) and v2 trades share the first nine
+/// accounts: 0 pool, 1 user, 3 base_mint, 4 quote_mint, 5 user_base, 6 user_quote,
+/// 7 pool_base_token_account, 8 pool_quote_token_account.
+pub mod amm {
+    pub const BUY: [u8; 8] = [102, 6, 61, 18, 1, 218, 235, 234];
+    pub const BUY_EXACT_QUOTE_IN: [u8; 8] = [198, 46, 21, 82, 180, 217, 232, 112];
+    pub const SELL: [u8; 8] = [51, 230, 133, 164, 1, 127, 131, 173];
+    pub const BUY_V2: [u8; 8] = [184, 23, 238, 97, 103, 197, 211, 61];
+    pub const BUY_EXACT_QUOTE_IN_V2: [u8; 8] = [194, 171, 28, 70, 104, 77, 91, 47];
+    pub const SELL_V2: [u8; 8] = [93, 246, 130, 60, 231, 233, 64, 178];
+    pub const MIN_ACCOUNTS: usize = 17;
+    pub const A_POOL: usize = 0;
+    pub const A_USER: usize = 1;
+    pub const A_BASE_MINT: usize = 3;
+    pub const A_QUOTE_MINT: usize = 4;
+    pub const A_POOL_BASE: usize = 7;
+    pub const A_POOL_QUOTE: usize = 8;
+    pub const POOL_DISC: [u8; 8] = [241, 154, 109, 4, 17, 177, 109, 188];
+    pub const BASE_MINT: usize = 43;
+    pub const QUOTE_MINT: usize = 75;
+    pub const POOL_BASE: usize = 139;
+    pub const POOL_QUOTE: usize = 171;
+    /// i128, signed; pools written before the field existed are shorter (read as 0).
+    /// Effective quote reserves = pool_quote_token_account.amount + this.
+    pub const VIRTUAL_QUOTE: usize = 245;
+}
+
 pub const fn route_program(route: u8) -> Option<[u8; 32]> {
     match route {
         ROUTE_JUPITER => Some(JUPITER_V6),
@@ -212,6 +266,8 @@ pub mod err {
     pub const TOKEN_ACCOUNT_TAMPERED: u32 = 30;
     pub const BAD_PDA: u32 = 31;
     pub const MATH: u32 = 32;
+    /// Direct route: unknown instruction, wrong venue account or unsupported pool/curve.
+    pub const BAD_ROUTE: u32 = 33;
 }
 
 /// Vault id = sha256("enshrinc:vault:v1" ‖ pubkey ‖ guardian ‖ shape ‖ depth). Binding all
@@ -318,6 +374,38 @@ const fn b58(s: &str) -> [u8; 32] {
     out
 }
 
+/// Direct-route reference output from the venue's pre-trade reserves: constant product
+/// with the worst-case venue fee (`VENUE_FEE_CAP_BPS`, charged on top of the input for buys
+/// and off the output for sells, as pump does). BUY: `amount_in` lamports -> tokens;
+/// SELL: `amount_in` tokens -> lamports. Two lamports of slack absorb pump's fee rounding
+/// (fees are rounded up), so an honest fill at the current price is never below this.
+/// Relayers quote with the same function.
+pub fn venue_ideal_out(sd: u8, sol_res: u64, tok_res: u64, amount_in: u64) -> u64 {
+    let (sr, tr, a) = (sol_res as u128, tok_res as u128, amount_in as u128);
+    let cap = VENUE_FEE_CAP_BPS as u128;
+    if sd == side::BUY {
+        let x = (a * 10_000 / (10_000 + cap)).saturating_sub(2);
+        (tr * x / (sr + x).max(1)) as u64
+    } else {
+        let gross = sr * a / (tr + a).max(1);
+        ((gross * (10_000 - cap) / 10_000) as u64).saturating_sub(2)
+    }
+}
+
+/// Direct-route price rule. `sol_res`/`tok_res`: venue reserves read before the swap;
+/// `sol_amt`/`tok_amt`: what actually moved in the vault (BUY: SOL spent, tokens received;
+/// SELL: SOL received before the platform fee, tokens sold). The fill must be within the
+/// key's max slippage of `venue_ideal_out` (one base unit of rounding tolerated).
+pub fn venue_price_ok(sd: u8, sol_res: u64, tok_res: u64, sol_amt: u64, tok_amt: u64, slip_bps: u16) -> bool {
+    if sol_res == 0 || tok_res == 0 {
+        return false;
+    }
+    let keep = 10_000 - slip_bps.min(10_000) as u128;
+    let (input, out) = if sd == side::BUY { (sol_amt, tok_amt) } else { (tok_amt, sol_amt) };
+    let ideal = venue_ideal_out(sd, sol_res, tok_res, input) as u128;
+    (out as u128 + 1) * 10_000 >= ideal * keep
+}
+
 #[cfg(test)]
 mod t {
     use super::*;
@@ -327,5 +415,24 @@ mod t {
         assert_eq!(TOKEN_PROGRAM[0], 6); // 06ddf6e1...
         assert_eq!(WSOL_MINT[0], 6);
         assert_eq!(WSOL_MINT[1], 0x9b);
+    }
+    #[test]
+    fn venue_price() {
+        // 30 SOL / 1.073e15 token virtual reserves (fresh pump.fun curve), buy 1 SOL.
+        let (sr, tr) = (30_000_000_000u64, 1_073_000_000_000_000u64);
+        // pump's own math for 1 SOL in: fees (rounded up) on top, the rest into the curve
+        let net = 1_000_000_000u128 - (1_000_000_000u128 * 125).div_ceil(10_125);
+        let fair = (tr as u128 * net / (sr as u128 + net)) as u64;
+        assert!(venue_ideal_out(side::BUY, sr, tr, 1_000_000_000) <= fair);
+        assert!(venue_price_ok(side::BUY, sr, tr, 1_000_000_000, fair, 0));
+        assert!(!venue_price_ok(side::BUY, sr, tr, 1_000_000_000, fair * 99 / 100, 50));
+        assert!(venue_price_ok(side::BUY, sr, tr, 1_000_000_000, fair * 99 / 100, 100));
+        // sell the same tokens back
+        let gross = (sr as u128 * fair as u128 / (tr as u128 + fair as u128)) as u64;
+        let out = gross - (gross * 125).div_ceil(10_000);
+        assert!(venue_price_ok(side::SELL, sr, tr, out, fair, 0));
+        assert!(!venue_price_ok(side::SELL, sr, tr, out / 2, fair, 4_000));
+        assert!(venue_price_ok(side::SELL, sr, tr, out / 2, fair, 5_000));
+        assert!(!venue_price_ok(side::BUY, 0, tr, 1, 1, 10_000));
     }
 }

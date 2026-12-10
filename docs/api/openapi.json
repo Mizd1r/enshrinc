@@ -5910,6 +5910,10 @@
                             "type": "string"
                           }
                         },
+                        "routeId": {
+                          "type": "integer",
+                          "description": "1 Jupiter, 2 pump.fun curve, 4 PumpSwap"
+                        },
                         "feeBps": {
                           "type": "integer"
                         },
