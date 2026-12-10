@@ -1,0 +1,203 @@
+{
+  "rpc": "http://127.0.0.1:8899",
+  "program": "4LfFcKa64LYV1LkRz4AAedANypQfXz1qCgRn8TFJbPDD",
+  "vault": "DNis64icW9zzQ9uv6LBHMLaADyrKiauoq2d2Axghy1mA",
+  "structure": "BXMSS-12",
+  "recipient_sol": 0.06,
+  "steps": [
+    {
+      "label": "create_vault",
+      "ok": true,
+      "cu": 11655,
+      "tx_bytes": 399,
+      "fee": 5000,
+      "sig": "2EvVEae3YSAzrrVWBwTMwGVpkgF973z9fPSnBiRwC7BamaPWFUnwmNn6QwBYmfAFu5dbTh9z71ZvkSsNSbyEVChv"
+    },
+    {
+      "label": "deposit 0.5 SOL",
+      "ok": true,
+      "cu": 300,
+      "tx_bytes": 255,
+      "fee": 5000,
+      "sig": "26Bjw8fhxEqvsSkp6BPuofF9g24no5MR2oyigQdfKfnkERzAbamgjQWZstPkyS9XrVMBXPrSsG4wrJ82QDZmsuMg"
+    },
+    {
+      "label": "stateful #1: open_sig_buffer (reserve leaf 0)",
+      "ok": true,
+      "cu": 14602,
+      "tx_bytes": 459,
+      "fee": 10000,
+      "sig": "5VMCCF4iDzuVJLLu4Z1tEW9J9TDKXCYDpTyHYrjDFQCbkS2dZ4LPWBmf2KS6meQy1LPJDUxTcbf5uW1cVTNBt5rX"
+    },
+    {
+      "label": "stateful #1: write chunk @0 (725 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 985,
+      "fee": 5000,
+      "sig": "5QXX1uWnejtHT8o1WQ9ap9qvz4NGmc7AH6FSJPsPmaQacaXo33zc2pHJn75W29gULRys3HiqX5TqsUcgdxZfcPsA"
+    },
+    {
+      "label": "stateful #1: withdraw_sol 10000000 (sign 0.7 ms in WASM, 725 B sig)",
+      "ok": true,
+      "cu": 57321,
+      "tx_bytes": 325,
+      "fee": 5000,
+      "sig": "4ULDHipgr66W73ar9SLfbkXyiNn6UzyV6KuWqZ6RC7fFbNsfaXpvpnLMy3M6SLVSXJP4JPansv1PfbN16jVNxPGT"
+    },
+    {
+      "label": "stateful #2: open_sig_buffer (reserve leaf 1)",
+      "ok": true,
+      "cu": 14602,
+      "tx_bytes": 459,
+      "fee": 10000,
+      "sig": "f9Pytux95tUjEhUcaPUvBzcidH7mDV4rho5yDjqfdT29F8J5VBYdFvfMAEa9y4doVVdR92SNfkvZF9Jeayh63tf"
+    },
+    {
+      "label": "stateful #2: write chunk @0 (725 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 985,
+      "fee": 5000,
+      "sig": "3mLbxL7nzvWbj9RBzhoYyED1R78z961tuK3PsxWtNnYHbJDrg9rahfjxPemgUH9m16cgt2zL59CgCovAK6ynaTd8"
+    },
+    {
+      "label": "stateful #2: withdraw_sol 20000000 (sign 0.2 ms in WASM, 725 B sig)",
+      "ok": true,
+      "cu": 57306,
+      "tx_bytes": 325,
+      "fee": 5000,
+      "sig": "Nby8F2YAtFzQk31qCjdkT1Huvz74URffMUZ4fExYqsFwhsGDMzGjKRy6qt5czzQFhf6Ty8gmmYUQxZA1LN8gZmm"
+    },
+    {
+      "label": "stateless: open_sig_buffer",
+      "ok": true,
+      "cu": 14523,
+      "tx_bytes": 355,
+      "fee": 5000,
+      "sig": "5JZhvsb722h3o9YoxPpBufJeCzqbV59QfdFHco4h1tv3cfGQ8bzZ6bXq9hAd5jZ3d87JtySQbhriUuA6cceMkfsC"
+    },
+    {
+      "label": "stateless: write chunk @0 (900 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 1160,
+      "fee": 5000,
+      "sig": "66K3b9JuLphyeDUAsfgz1jk3teHa3Mi6tWMUw3Zrvh8UdKduBYGM23r8Kckbw8cu2o1gCoVEGdzgkqP52rVuczA8"
+    },
+    {
+      "label": "stateless: write chunk @900 (900 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 1160,
+      "fee": 5000,
+      "sig": "LaWDWFpfrNgPbneFqKAqBnWvJiKHU7n76eCzLGBdkwNeAJZRfNL9jFASi1HoVPxHPahSGr9n8Uo9PEVHTNc9o35"
+    },
+    {
+      "label": "stateless: write chunk @1800 (900 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 1160,
+      "fee": 5000,
+      "sig": "2BSmTcHjGZzExPxM8AVsz8hjumwLL4fY2PbCu7zz1YkrU851wjaTHivD8BCWDnJhEK5MAGAJXXRgBjdp2MPjFyYQ"
+    },
+    {
+      "label": "stateless: write chunk @2700 (900 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 1160,
+      "fee": 5000,
+      "sig": "4ra31ZBwG2dni3AfVdC3rESkaTCLJauCtW1J9bBgV6LUvYpGtZSuTM1EBPQ7FhwBN2C1GZ4nNy1sov3sz5jKXrxV"
+    },
+    {
+      "label": "stateless: write chunk @3600 (900 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 1160,
+      "fee": 5000,
+      "sig": "5yDS1Jj5mR8VqUGGGo1Gp4ogUujUDrpbuKMGPcnSBpZRBuKqMWNM7yia5sN97rgYCxwm3JGsS1BrA796LXYnDmpd"
+    },
+    {
+      "label": "stateless: write chunk @4500 (900 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 1160,
+      "fee": 5000,
+      "sig": "5wJe7Tjnw1eudqadJ2ReknuWKkiypKppo1uZg9FCRZjMEEaKqMXjq44gSjpUrsYfE99i7gNGys7NuoDixfdABNie"
+    },
+    {
+      "label": "stateless: write chunk @5400 (377 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 637,
+      "fee": 5000,
+      "sig": "t5gHEXDhQfHNiTu5qWJMdET7GZTHxUEJvAi6Ep2ZPuEjPUUkUwQoMbDVqvBn3BzWPmgn5jbsbPmBSWAJL8ZMwfD"
+    },
+    {
+      "label": "stateless: withdraw_sol 30000000 (sign 278.1 ms in WASM, 5777 B sig)",
+      "ok": true,
+      "cu": 298839,
+      "tx_bytes": 325,
+      "fee": 5000,
+      "sig": "2sAVuawUTKjyrZyfVLgcQGas8GQhYXARZgVsMbbgjTyCc1VJVeKNK4CTx2PdXXGUXZNxgAGfghJcN4aXiC8Ksggh"
+    },
+    {
+      "label": "ATTACK replay of stateful #1 signature: open_sig_buffer",
+      "ok": true,
+      "cu": 14523,
+      "tx_bytes": 355,
+      "fee": 5000,
+      "sig": "3cRMjrEirUVXm96yHxd6hAfuRJ7toAS1pQUpYibZg32mRFShhQnRGvsgkiUhXPcHf8xSZJfwLpqBtM9473nAyho6"
+    },
+    {
+      "label": "ATTACK replay of stateful #1 signature: write chunk @0 (725 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 985,
+      "fee": 5000,
+      "sig": "66oSJEnV1uTzD1wjfeyjNn8WyE5GzZA1ZTyChxBMbdVQPBoZviMpSAZjSusk2mMnuUKiJsg3vy9RUAifWn4kHDaA"
+    },
+    {
+      "label": "ATTACK replay of stateful #1 signature: withdraw_sol 10000000 (sign 0.0 ms in WASM, 725 B sig)",
+      "ok": false,
+      "err": "Program log: AnchorError thrown in src/lib.rs:220. Error Code: BadSignature. Error Number: 6010. Error Message: BadSignature."
+    },
+    {
+      "label": "ATTACK replay of stateful #1 signature: close_sig_buffer (cleanup)",
+      "ok": true,
+      "cu": 1493,
+      "tx_bytes": 251,
+      "fee": 5000,
+      "sig": "szN67G6tM5Frovo2XnqaXrC3VRrWBUTEh5eW45XAy3vmuj4U1V6VJt1t7GQP6SiGzy5cbWDhFRbwrvzVmdakVbc"
+    },
+    {
+      "label": "ATTACK tampered signature: open_sig_buffer (reserve leaf 2)",
+      "ok": true,
+      "cu": 14602,
+      "tx_bytes": 459,
+      "fee": 10000,
+      "sig": "3iAVwapGqH31LVzhRMLg49zdnydfDR7yoVbNzNnyfGrC7ynZqajmAioqamvurJKDoch93qYKFJLd2hTPRt2CrkZ1"
+    },
+    {
+      "label": "ATTACK tampered signature: write chunk @0 (725 B)",
+      "ok": true,
+      "cu": 1960,
+      "tx_bytes": 985,
+      "fee": 5000,
+      "sig": "FQESdZB6NeL192pSVsJqCakajFLs6q4zUKng6u6t4LYFvv9Fq8ygBDqwnMkb11G2aDjWn3G26eHY5g3yzWhafWM"
+    },
+    {
+      "label": "ATTACK tampered signature: withdraw_sol 40000000 (sign 0.1 ms in WASM, 725 B sig)",
+      "ok": false,
+      "err": "Program log: AnchorError thrown in src/lib.rs:220. Error Code: BadSignature. Error Number: 6010. Error Message: BadSignature."
+    },
+    {
+      "label": "ATTACK tampered signature: close_sig_buffer (cleanup)",
+      "ok": true,
+      "cu": 1493,
+      "tx_bytes": 251,
+      "fee": 5000,
+      "sig": "346x4PQzR4JZMQYUVw6Px4igHzS3zQANgvuZE9HwW6SKaKF1bjCMRXAFkgv4hmKyYD4mfKr3LsjgxHboUvHfCYHn"
+    }
+  ]
+}

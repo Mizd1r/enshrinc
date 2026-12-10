@@ -1,0 +1,13 @@
+[package]
+name = "shrincs-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Browser build of shrincs-verify: 24-word keygen, sign, verify (raw WASM exports, see packages/shrincs-js)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+shrincs-verify = { path = "../shrincs-verify", features = ["sign"] }
+bip39 = { version = "2.2", default-features = false, features = ["alloc"] }

@@ -1,0 +1,25 @@
+[package]
+name = "shrincs-verify"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "no_std SHRINCS (BIP draft v0.2.0) verifier for Solana programs, plus keygen/sign for clients and tests"
+
+[features]
+default = []
+# Key generation and signing (needs alloc). Not used by the on-chain program.
+sign = []
+
+[dependencies]
+
+[target.'cfg(not(target_os = "solana"))'.dependencies]
+sha2 = { version = "0.10", default-features = false, features = ["compress"] }
+
+[target.'cfg(target_os = "solana")'.dependencies]
+solana-define-syscall = "5"
+
+[dev-dependencies]
+hex = "0.4"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

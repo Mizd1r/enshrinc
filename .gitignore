@@ -1,0 +1,12 @@
+target/
+node_modules/
+*.so.bak
+.env
+.env.*
+*-keypair.json
+!programs/enshrinc_wallet/deploy-keys/README.md
+test-ledger/
+
+# internal planning docs (not for the public repo)
+TZ.md
+PLAN.md

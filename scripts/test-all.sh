@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# All phase-0 checks: BIP vectors (Rust + WASM), program tests on Mollusk (CU table, attacks), localnet E2E.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH=$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH
+export CC_x86_64_unknown_linux_gnu=$PWD/scripts/cc-wrap.sh AR_x86_64_unknown_linux_gnu=$PWD/scripts/ar-wrap.sh RUST_LOG=error
+echo "== 1. shrincs-verify: BIP vectors + negatives (native)"
+cargo test --release --offline -p shrincs-verify --features sign -- --nocapture 2>&1 | grep -E "^test |vector|keygen|test result: .* [1-9][0-9]* passed"
+echo "== 2. shrincs-wasm unit"
+cargo test --release --offline -p shrincs-wasm 2>&1 | grep -E "^test |test result: .* [1-9][0-9]* passed"
+echo "== 3. WASM build + BIP vectors in Node"
+cargo build --release --offline -p shrincs-wasm --target wasm32-unknown-unknown 2>&1 | grep -E "^error" || true
+node packages/shrincs-js/test.ts 2>&1 | grep -v ExperimentalWarning
+echo "== 4. program build (sbf v3) + Mollusk tests"
+(cd programs/enshrinc_wallet && cargo build-sbf --arch v3 2>&1 | grep -E "^error" || true)
+echo "so_bytes=$(stat -c%s programs/enshrinc_wallet/target/deploy/enshrinc_wallet.so)"
+cargo test --release --offline -p wallet-tests -- --nocapture --test-threads=1 2>&1 | grep -vE "Program log|DEBUG|^\s*$" | sed -n '/running [1-9]/,/test result/p'

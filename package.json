@@ -1,0 +1,12 @@
+{
+  "name": "enshrinc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:wasm": "node packages/shrincs-js/test.ts",
+    "e2e:localnet": "bash scripts/localnet-e2e.sh"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.98.0"
+  }
+}
