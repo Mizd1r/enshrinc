@@ -1,8 +1,8 @@
 // Unit tests for the browser-side security logic: key sealing, transaction checks before
 // signing, amount math. `npm test -w @enshrinc/web`
 import { describe, it, expect } from "vitest";
-import { Keypair, PublicKey, TransactionMessage, ComputeBudgetProgram, SystemProgram } from "@solana/web3.js";
-import { Enshrinc, ROUTE, sha, createAtaIdempotent, WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
+import { Keypair, PublicKey, TransactionMessage, TransactionInstruction, ComputeBudgetProgram, SystemProgram } from "@solana/web3.js";
+import { Enshrinc, ROUTE, sha, createAtaIdempotent, WSOL_MINT, PUMP_FUN, PUMP_SWAP } from "../../../packages/enshrinc-sdk/src/index.ts";
 import { seal, open, WrongPassword, b64 } from "../src/lib/keystore.ts";
 import { checkLeafReservation, checkGuardianRevoke, checkSwap, TxCheckError } from "../src/lib/txcheck.ts";
 import { unsignedTx } from "../src/lib/actions.ts";
@@ -71,7 +71,7 @@ describe("guardian revoke check", () => {
 
 describe("session swap check", () => {
   const sk = Keypair.generate().publicKey, mint = Keypair.generate().publicKey, treasury = Keypair.generate().publicKey;
-  const swap = (o: Partial<{ side: number; amountIn: bigint; minOut: bigint; feeBps: number }> = {}) => msgB64([cb, P.sessionSwap({
+  const swap = (o: Partial<{ side: number; amountIn: bigint; minOut: bigint; feeBps: number }> = {}, pre: TransactionInstruction[] = []) => msgB64([cb, ...pre, P.sessionSwap({
     sessionKey: sk, relayer, treasury, vault, vaultToken: Keypair.generate().publicKey, mint, side: o.side ?? 0, route: ROUTE.JUPITER, feeBps: o.feeBps ?? 100,
     amountIn: o.amountIn ?? 100_000_000n, minOut: o.minOut ?? 990n, quoteOut: 1000n, routeKeys: [{ pubkey: vault, isSigner: false, isWritable: true }], routeData: new Uint8Array([1]),
   })]);
@@ -81,6 +81,15 @@ describe("session swap check", () => {
   it("rejects a lower minimum output", () => { expect(() => checkSwap(swap({ minOut: 1n }), o)).toThrow(/minimum/); });
   it("rejects the other side", () => { expect(() => checkSwap(swap({ side: 1 }), o)).toThrow(/side/); });
   it("rejects a fee above the tier", () => { expect(() => checkSwap(swap({ feeBps: 100 }), { ...o, maxFeeBps: 50 })).toThrow(/fee/); });
+  const pumpIx = (prog: PublicKey, data: number[]) => new TransactionInstruction({ programId: prog, data: Buffer.from(data), keys: [{ pubkey: relayer, isSigner: true, isWritable: true }, { pubkey: vault, isSigner: false, isWritable: false }] });
+  const withPre = (pre: TransactionInstruction) => swap({}, [pre]);
+  it("accepts the relayer's pump volume-accumulator init before a direct swap", () => {
+    for (const prog of [PUMP_FUN, PUMP_SWAP]) expect(() => checkSwap(withPre(pumpIx(prog, [94, 6, 202, 115, 255, 96, 232, 183])), o)).not.toThrow();
+  });
+  it("rejects any other pump instruction (e.g. a direct buy)", () => {
+    expect(() => checkSwap(withPre(pumpIx(PUMP_SWAP, [102, 6, 61, 18, 1, 218, 235, 234, 1, 0, 0, 0, 0, 0, 0, 0])), o)).toThrow(/PumpSwap instruction/);
+    expect(() => checkSwap(withPre(pumpIx(PUMP_FUN, [1, 2, 3, 4, 5, 6, 7, 8])), o)).toThrow(/pump.fun instruction/);
+  });
 });
 
 describe("helpers", () => {

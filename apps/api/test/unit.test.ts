@@ -220,6 +220,9 @@ test("alerts: evaluate fires on low relayer, RPC down, error spikes, budget, key
   assert.deepEqual(keys({ spentToday: 8e8 }), ["budget"]);
   assert.deepEqual(keys({ relayerMatches: false }), ["relayer_mismatch"]);
   assert.deepEqual(keys({ relayerMatches: null, relayerBalance: null }), []);
+  assert.deepEqual(keys({ treasuryBalance: 0 }), ["treasury_unfunded"]);
+  assert.deepEqual(keys({ treasuryBalance: 890_880 }), []);
+  assert.deepEqual(keys({ treasuryBalance: null }), []);
 });
 
 test("settings validation: every admin-writable key", () => {

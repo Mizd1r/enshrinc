@@ -122,12 +122,16 @@ export function instrumentRpc(conn: Connection, db: Db) {
 // ---------------- alerts ----------------
 
 export interface AlertSignal { key: string; level: "warn" | "critical"; message: string }
+/** Rent-exempt minimum of a 0-byte system account. */
+export const TREASURY_RENT_MIN = 890_880;
 const sol = (l: number) => `${(l / 1e9).toFixed(4)} SOL`;
 
 /** What is wrong right now. Pure inputs -> list, so it is unit-testable. */
 export function evaluate(i: {
   rpcOk: boolean; relayerBalance: number | null; lowBalance: number; errors10m: number; errorsLimit: number; txFail10m: number; txFailLimit: number;
   spentToday: number; budget: number; relayerMatches: boolean | null; dbOk: boolean;
+  /** null = unknown (RPC error / no config); absent in old callers = not checked */
+  treasuryBalance?: number | null;
 }): AlertSignal[] {
   const out: AlertSignal[] = [];
   if (!i.dbOk) out.push({ key: "db_down", level: "critical", message: "Database is not answering" });
@@ -137,6 +141,9 @@ export function evaluate(i: {
   if (i.errors10m >= i.errorsLimit) out.push({ key: "errors", level: "warn", message: `${i.errors10m} errors in the last 10 minutes (RPC / swaps / indexer). See Monitoring.` });
   if (i.txFail10m >= i.txFailLimit) out.push({ key: "tx_failures", level: "critical", message: `${i.txFail10m} relayer transactions failed on chain in the last 10 minutes` });
   if (i.budget > 0 && i.spentToday >= i.budget * 0.8) out.push({ key: "budget", level: "warn", message: `Relayer used ${Math.round((i.spentToday / i.budget) * 100)}% of today's budget (${sol(i.spentToday)} of ${sol(i.budget)})` });
+  // the fee transfer into an empty treasury would leave it below rent: every trade then fails
+  if (i.treasuryBalance != null && i.treasuryBalance < TREASURY_RENT_MIN)
+    out.push({ key: "treasury_unfunded", level: "critical", message: `Treasury holds ${sol(i.treasuryBalance)}, below the rent minimum ${sol(TREASURY_RENT_MIN)}: every trade fails until it is funded` });
   if (i.relayerMatches === false) out.push({ key: "relayer_mismatch", level: "critical", message: "The server's relayer key is not the relayer in the on-chain config: trades will fail" });
   return out;
 }
@@ -187,6 +194,7 @@ export class Monitor {
       txFail10m: await num("SELECT count(*)::int n FROM relayer_txs WHERE NOT ok AND created_at > now() - interval '10 minutes'"),
       txFailLimit: s.alerts.txFailuresPer10Min, spentToday: st.relayer.spentTodayLamports, budget: s.relayer.dailyBudgetLamports,
       relayerMatches: st.relayer.matchesOnchain,
+      treasuryBalance: "treasuryBalanceLamports" in st.onchain ? st.onchain.treasuryBalanceLamports : null,
     });
     if (!dbOk) { await notify(c, "CRITICAL: Database is not answering").catch(() => {}); return signals; }
     for (const sig of signals) await raise(c, sig);
@@ -196,9 +204,9 @@ export class Monitor {
       `UPDATE alerts SET resolved_at = now() WHERE resolved_at IS NULL AND
         ((key = ANY($1::text[]) AND NOT (key = ANY($2::text[]))) OR (NOT (key = ANY($1::text[])) AND opened_at < now() - interval '30 minutes'))
        RETURNING key, message, notified`,
-      [["db_down", "rpc_down", "relayer_low", "errors", "tx_failures", "budget", "relayer_mismatch"], firing],
+      [["db_down", "rpc_down", "relayer_low", "errors", "tx_failures", "budget", "relayer_mismatch", "treasury_unfunded"], firing],
     );
-    for (const r of rows) if (r.notified && ["rpc_down", "relayer_low", "tx_failures", "relayer_mismatch"].includes(r.key)) await notify(c, `Resolved: ${r.message}`);
+    for (const r of rows) if (r.notified && ["rpc_down", "relayer_low", "tx_failures", "relayer_mismatch", "treasury_unfunded"].includes(r.key)) await notify(c, `Resolved: ${r.message}`);
     return signals;
   }
 

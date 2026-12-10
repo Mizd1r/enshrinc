@@ -210,10 +210,17 @@ CI runs the same steps on every push (fork tests skip without fixtures) and fail
 
 | Network | Program ID | Status |
 |---|---|---|
-| Mainnet-beta | [`HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT`](https://explorer.solana.com/address/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT) | Address reserved, deployment pending |
+| Mainnet-beta | [`HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT`](https://explorer.solana.com/address/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT) | Deployed, [verified build ✅](https://verify.osec.io/status/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT) |
 | Localnet | same ID | Tested end-to-end ([log](docs/e2e-127_0_0_1.json)) |
 
-After the mainnet deployment the build will be verified with [`solana-verify`](https://github.com/Ellipsis-Labs/solana-verifiable-build) against this repository, and the OtterSec verification link will appear here.
+The on-chain program is a reproducible build of this repository (commit `ad8ddd2`), checked by OtterSec with [`solana-verify`](https://github.com/Ellipsis-Labs/solana-verifiable-build). Executable hash `fa64ca0404d1ea231e199894161e2bd3ec7dce8fc51be5cd6c77a96914ed65c1`. To reproduce:
+
+```bash
+solana-verify build --library-name enshrinc --workspace-path programs/enshrinc --arch v3 \
+  --base-image solanafoundation/solana-verifiable-build:4.4.1
+solana-verify get-executable-hash programs/enshrinc/target/deploy/enshrinc.so
+solana-verify get-program-hash -u https://api.mainnet-beta.solana.com HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT
+```
 
 ## Roadmap
 
@@ -224,7 +231,7 @@ After the mainnet deployment the build will be verified with [`solana-verify`](h
 - [x] Direct pump.fun / PumpSwap routes with on-chain reserve price check
 - [ ] Web app at [app.enshrinc.com](https://app.enshrinc.com) (key in the browser, guardian login)
 - [ ] Relayer, indexer, admin and monitoring
-- [ ] Mainnet deployment + verified build
+- [x] Mainnet deployment + verified build
 - [ ] External audit
 
 ## Docs

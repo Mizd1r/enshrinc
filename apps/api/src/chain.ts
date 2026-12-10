@@ -121,9 +121,12 @@ export class Relay {
       await this.c.conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 3 });
     } catch (e: any) {
       await this.settle(rec.reserved, 0);
-      const logs = e?.logs ?? e?.transactionLogs ?? (await e?.getLogs?.(this.c.conn).catch(() => null)) ?? [];
-      const why = describe(e?.message, logs);
-      await this.db.query("INSERT INTO app_errors(source, message) VALUES ($1, $2)", [`tx_rejected:${rec.kind}`, `${rec.vault ?? "-"}: ${why}`.slice(0, 500)]).catch(() => {});
+      let logs: string[] = e?.transactionLogs ?? e?.logs ?? (await e?.getLogs?.(this.c.conn).catch(() => null)) ?? [];
+      // some RPCs return no logs with the preflight error: simulate once more to get them
+      if (!logs?.length) logs = (await this.c.conn.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" }).catch(() => null))?.value.logs ?? [];
+      const why = describe(e?.transactionMessage ?? e?.message, logs);
+      const tail = logs.filter((l) => !/consumed \d+ of|^Program \w+ (invoke|success)/.test(l)).slice(-6).join(" | ");
+      await this.db.query("INSERT INTO app_errors(source, message) VALUES ($1, $2)", [`tx_rejected:${rec.kind}`, `${rec.vault ?? "-"}: ${why}${tail ? ` || ${tail}` : ""}`.slice(0, 1500)]).catch(() => {});
       throw new ApiError(422, "tx_rejected", why, { stage: "simulation" });
     }
     const res = await this.confirm(tx, sig);

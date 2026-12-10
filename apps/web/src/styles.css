@@ -190,7 +190,7 @@ fieldset.routes legend { font-size: 13px; color: var(--soft); padding: 0 6px; }
 .words { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; list-style: none; padding: 0; margin: 12px 0; }
 .words li { background: #07061a; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font-family: ui-monospace, Menlo, monospace; font-size: 14px; user-select: all; }
 .words li span { color: var(--muted); margin-right: 8px; display: inline-block; min-width: 18px; }
-.login { max-width: 560px; margin: 14vh auto 0; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 0 16px; }
+.login { max-width: 560px; margin: 0 auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14vh 16px 0; }
 .login h1 { font-size: 34px; margin: 12px 0 0; }
 .splash { min-height: 70vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
 .center-page { max-width: 520px; margin: 20vh auto; text-align: center; }

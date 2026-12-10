@@ -2,7 +2,7 @@
 // signs we decode the message and check it does only what the user asked for. A compromised
 // server can then at most fail a request, never get a different transaction signed.
 import { VersionedMessage, PublicKey, ComputeBudgetProgram } from "@solana/web3.js";
-import { ATA_PROGRAM, IX, sha } from "../../../../packages/enshrinc-sdk/src/index.ts";
+import { ATA_PROGRAM, IX, PUMP_FUN, PUMP_SWAP, sha } from "../../../../packages/enshrinc-sdk/src/index.ts";
 
 export class TxCheckError extends Error {
   constructor(m: string) { super(`Refused to sign: ${m}`); }
@@ -58,10 +58,19 @@ export function checkGuardianRevoke(b64: string, o: { relayer: string; guardian:
   return bytes;
 }
 
+/** pump / PumpSwap `init_user_volume_accumulator` discriminator. */
+const INIT_UVA = [94, 6, 202, 115, 255, 96, 232, 183];
+
 /** Session key signs one swap with the amounts it was quoted. */
 export function checkSwap(b64: string, o: { relayer: string; sessionKey: string; programId: string; side: "buy" | "sell"; amount: bigint; minOut: bigint; maxFeeBps: number }) {
   const { msg, bytes } = decode(b64);
-  base(msg, { relayer: o.relayer, signer: o.sessionKey, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId, ATA_PROGRAM] });
+  const keys = base(msg, { relayer: o.relayer, signer: o.sessionKey, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId, ATA_PROGRAM, PUMP_FUN, PUMP_SWAP] });
+  // direct pump routes: the relayer may first create its volume accumulator (rent from the relayer);
+  // nothing else from the pump programs at top level
+  for (const ix of msg.compiledInstructions) {
+    const pid = keys[ix.programIdIndex];
+    if ((pid.equals(PUMP_FUN) || pid.equals(PUMP_SWAP)) && !(ix.data.length === 8 && INIT_UVA.every((b, i) => ix.data[i] === b))) fail(`unexpected ${pid.equals(PUMP_FUN) ? "pump.fun" : "PumpSwap"} instruction`);
+  }
   const d = ours(msg, o.programId);
   if (d.length !== 1 || d[0][0] !== IX.SESSION_SWAP) fail("expected a single session swap");
   const x = d[0];

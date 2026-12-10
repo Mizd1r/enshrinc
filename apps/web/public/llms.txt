@@ -1,0 +1,13 @@
+# Enshrinc
+
+> Enshrinc is a Solana wallet secured by SHRINCS post-quantum (hash-based) signatures. Funds sit in an on-chain vault that only a SHRINCS signature can move; trading runs through session keys with on-chain limits.
+
+- App: https://app.enshrinc.com
+- API: https://api.enshrinc.com (OpenAPI spec in the repository under docs/api/openapi.json)
+- Program (Solana mainnet): HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT, verified build https://verify.osec.io/status/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT
+- Source: https://github.com/Mizd1r/enshrinc
+
+## Docs
+
+- [README](https://github.com/Mizd1r/enshrinc#readme): how the wallet, the vault program and session keys work
+- [Security policy](https://github.com/Mizd1r/enshrinc/blob/main/SECURITY.md): how to report a vulnerability

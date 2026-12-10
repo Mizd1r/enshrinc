@@ -16,6 +16,7 @@ import { ApiError, bad, notFound, limited } from "./errors.ts";
 import { ownedVault, vaultState, sessions } from "./vaults.ts";
 import { userTier } from "./tiers.ts";
 import { compile, feeEstimate, type PendingTx } from "./chain.ts";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 import {
   actionFromJson, actionMessage, actionInstruction, createAtaIdempotent, ata, sha, DOMAIN, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, MAX_SIG_LEN, SESSION,
   type OwnerAction,
@@ -128,7 +129,20 @@ export async function finish(c: Ctx, u: User, job: ActionJob) {
   const s = await c.settings.get();
   const o = { priority: s.relayer.priorityMicroLamports, vault: job.vault, userId: u.id, budget: s.relayer.dailyBudgetLamports };
   const writes = P.writeSigBuffer(relayer, vault, Uint8Array.from(Buffer.from(job.sig, "base64")));
-  for (const w of writes.slice(0, -1)) await c.relay.sendOwn([w], { ...o, cu: 20_000, kind: "action_upload" });
+  // The buffer was opened by the previous tx. A load-balanced RPC may simulate the next step on a
+  // node that has not seen it yet (BAD_ACCOUNT in preflight): wait until it is visible, and retry a
+  // rejected preflight a few times (a failed simulation costs nothing and changes no state).
+  const sigbuf = P.sigbufPda(vault, relayer);
+  for (let i = 0; i < 20 && !(await c.chain.conn.getAccountInfo(sigbuf, "confirmed").catch(() => null)); i++) await sleep(750);
+  const sendOwn: typeof c.relay.sendOwn = async (ixs, opts) => {
+    for (let i = 0; ; i++) {
+      try { return await c.relay.sendOwn(ixs, opts); } catch (e) {
+        if (!(e instanceof ApiError && e.code === "tx_rejected") || i >= 3) throw e;
+        await sleep(1500);
+      }
+    }
+  };
+  for (const w of writes.slice(0, -1)) await sendOwn([w], { ...o, cu: 20_000, kind: "action_upload" });
   const last = writes[writes.length - 1];
   const act = actionInstruction(P, relayer, vault, a);
   const extra = a.kind === "create_session" ? await c.chain.conn.getMinimumBalanceForRentExemption(SESSION.LEN) : 0;
@@ -136,10 +150,10 @@ export async function finish(c: Ctx, u: User, job: ActionJob) {
   // last chunk + action in one tx when it fits, otherwise two txs (the buffer keeps the signature)
   const probe = await compile(c.chain, [last, act], { cu, priority: o.priority });
   let sig: string;
-  if (probe.serialize().length + 1 + 64 * probe.header.numRequiredSignatures <= 1232) sig = await c.relay.sendOwn([last, act], { ...o, cu, kind: a.kind, extraLamports: extra });
+  if (probe.serialize().length + 1 + 64 * probe.header.numRequiredSignatures <= 1232) sig = await sendOwn([last, act], { ...o, cu, kind: a.kind, extraLamports: extra });
   else {
-    await c.relay.sendOwn([last], { ...o, cu: 20_000, kind: "action_upload" });
-    sig = await c.relay.sendOwn([act], { ...o, cu, kind: a.kind, extraLamports: extra });
+    await sendOwn([last], { ...o, cu: 20_000, kind: "action_upload" });
+    sig = await sendOwn([act], { ...o, cu, kind: a.kind, extraLamports: extra });
   }
   await c.kv.del(`act:${job.actionId}`);
   c.poke(job.vault);
