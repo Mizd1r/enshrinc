@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  SOLANA_VERSION: v4.4.1
+  # Deploy-cost budget: fail above the cap, warn above the target.
+  SO_MAX_BYTES: 204800
+  SO_TARGET_BYTES: 153600
+
+jobs:
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks git --redact -v .
+
+  verifier:
+    name: SHRINCS verifier (Rust + WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: BIP vectors + negative cases (native)
+        run: cargo test --release -p shrincs-verify --features sign
+      - name: shrincs-wasm unit tests
+        run: cargo test --release -p shrincs-wasm
+      - name: WASM build
+        run: cargo build --release -p shrincs-wasm --target wasm32-unknown-unknown
+      - name: BIP vectors in Node (WASM)
+        run: |
+          npm ci
+          node packages/shrincs-js/test.ts
+
+  program:
+    name: Program build + Mollusk tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            programs/enshrinc
+            tests/mock_router
+      - name: Cache Solana toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+          key: solana-${{ env.SOLANA_VERSION }}-${{ runner.os }}
+      - name: Install Solana CLI
+        run: |
+          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/cargo-build-sbf" ]; then
+            sh -c "$(curl -sSfL https://release.anza.xyz/${SOLANA_VERSION}/install)"
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Build program (sBPF v3)
+        working-directory: programs/enshrinc
+        run: cargo build-sbf --arch v3
+      - name: Build mock router
+        working-directory: tests/mock_router
+        run: cargo build-sbf --arch v3
+      - name: Check .so size
+        run: |
+          so=programs/enshrinc/target/deploy/enshrinc.so
+          bytes=$(stat -c%s "$so")
+          sha=$(sha256sum "$so" | cut -d' ' -f1)
+          echo "enshrinc.so: $bytes bytes, sha256 $sha"
+          {
+            echo "### Program size"
+            echo "| .so bytes | target | cap | sha256 |"
+            echo "|---:|---:|---:|---|"
+            echo "| $bytes | $SO_TARGET_BYTES | $SO_MAX_BYTES | \`$sha\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$bytes" -gt "$SO_MAX_BYTES" ]; then
+            echo "::error::enshrinc.so is $bytes bytes, above the $SO_MAX_BYTES cap"; exit 1
+          elif [ "$bytes" -gt "$SO_TARGET_BYTES" ]; then
+            echo "::warning::enshrinc.so is $bytes bytes, above the $SO_TARGET_BYTES target"
+          fi
+      - name: Mollusk tests (CU table, attacks, session swaps)
+        run: cargo test --release -p wallet-tests --test program -- --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enshrinc-so
+          path: programs/enshrinc/target/deploy/enshrinc.so

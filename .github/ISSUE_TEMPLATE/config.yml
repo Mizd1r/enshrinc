@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 Report a security vulnerability
+    url: https://github.com/Mizd1r/enshrinc/security/advisories/new
+    about: Private disclosure — please do not open public issues for vulnerabilities.
+  - name: 🌐 Enshrinc app
+    url: https://app.enshrinc.com
+    about: The web wallet.

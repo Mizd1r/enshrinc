@@ -1,22 +1,231 @@
-# Enshrinc
+<p align="center">
+  <img src="docs/github/banner.png" alt="Enshrinc — Quantum-safe wallet on Solana" width="100%">
+</p>
 
-**Enshrinc — the first SHRINCS platform on Solana.** A Solana wallet program that only a SHRINCS post-quantum signature can spend from. SHRINCS is the hash-based signature scheme proposed for Bitcoin (BIP draft, `SHRINCS/shrincs-bip`).
+<p align="center">
+  <a href="https://github.com/Mizd1r/enshrinc/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Mizd1r/enshrinc/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-7c5cff.svg"></a>
+  <a href="https://explorer.solana.com/address/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT"><img alt="Solana program" src="https://img.shields.io/badge/solana-HQgo…YHGT-9945FF?logo=solana&logoColor=white"></a>
+  <a href="#program-address-and-verified-build"><img alt="Verified build" src="https://img.shields.io/badge/verified%20build-pending%20mainnet-lightgrey"></a>
+  <img alt="Program size" src="https://img.shields.io/badge/.so-62.8%20KB-7c5cff">
+  <img alt="Pinocchio" src="https://img.shields.io/badge/built%20with-Pinocchio-black">
+  <a href="https://app.enshrinc.com"><img alt="App" src="https://img.shields.io/badge/app-app.enshrinc.com-111?logo=googlechrome&logoColor=white"></a>
+</p>
 
-Phase 0 (this commit): the SHRINCS core.
+<p align="center">
+  <b>Enshrinc is a Solana wallet that can only be spent with a post-quantum signature.</b><br>
+  The first SHRINCS platform on Solana: the key lives in your browser, the program enforces every spend path.
+</p>
 
-| Path | What |
+<p align="center">
+  <a href="https://app.enshrinc.com">App</a> ·
+  <a href="#how-shrincs-works">How it works</a> ·
+  <a href="#security-model">Security model</a> ·
+  <a href="#build-and-test">Build</a> ·
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="SECURITY.md">Report a vulnerability</a>
+</p>
+
+---
+
+> [!WARNING]
+> **Experimental software.** SHRINCS is a BIP *draft* (v0.2.0) and may still change. The program is not audited yet. Do not store funds you cannot afford to lose.
+
+## Contents
+
+- [What is Enshrinc](#what-is-enshrinc)
+- [Why quantum-safe](#why-quantum-safe)
+- [How SHRINCS works](#how-shrincs-works)
+- [Architecture](#architecture)
+- [Security model](#security-model)
+- [Repository layout](#repository-layout)
+- [Build and test](#build-and-test)
+- [Program address and verified build](#program-address-and-verified-build)
+- [Roadmap](#roadmap)
+- [Docs](#docs)
+- [License](#license)
+
+## What is Enshrinc
+
+Enshrinc is a **vault program on Solana** whose funds move only when a **SHRINCS** signature says so. SHRINCS is the hash-based, post-quantum signature scheme proposed for Bitcoin ([`SHRINCS/shrincs-bip`](https://github.com/SHRINCS/shrincs-bip)). Enshrinc verifies it fully on-chain, in a single transaction.
+
+- 🔐 **Your key, your browser.** A 24-word phrase derives the SHRINCS key locally (WASM). It never touches a server.
+- ⚛️ **Quantum-safe withdrawals.** `withdraw_sol` / `withdraw_spl` require a SHRINCS signature. No ed25519 key, admin or relayer can move vault funds.
+- ⚡ **Fast trading with session keys.** A SHRINCS signature can authorise an ed25519 *session key* with hard on-chain limits (tokens, routes, per-trade and daily caps, slippage, expiry) to swap through Jupiter, pump.fun or PumpSwap.
+- 🪶 **Small and cheap.** Written in [Pinocchio](https://github.com/anza-xyz/pinocchio), no Anchor, no alloc: the program is **62.8 KB**, a stateful SHRINCS withdrawal costs **~57k CU**.
+
+## Why quantum-safe
+
+Every normal Solana account is an **ed25519** public key. A large enough quantum computer running Shor's algorithm can derive the private key from a public key, and on Solana the public key *is* the address. Every balance is exposed the day such a machine exists, and there is no way to migrate funds that someone else can already sign for.
+
+Hash-based signatures do not rely on elliptic curves or factoring. Their security reduces to the preimage and collision resistance of a hash function (here SHA-256), which quantum computers only weaken quadratically (Grover). Holding funds in an Enshrinc vault means that **the only key that can withdraw is a hash-based one**.
+
+## How SHRINCS works
+
+SHRINCS combines two hash-based signature paths under one 48-byte public key:
+
+| Path | Construction | Size | Use |
+|---|---|---|---|
+| **Stateful** | WOTS+C one-time signatures in an XMSS-style Merkle tree (Enshrinc uses **BXMSS-12**: 4 096 leaves) | **725 B**, constant | Everyday withdrawals and key management. Each leaf signs **exactly one** message. |
+| **Stateless** | SPHINCS+-like hypertree (5 × XMSS h=9) + FORS (k=10, a=13) | **5 777 B** | Fallback forever: works after the 4 096 stateful leaves are used, or if state is lost. |
+
+```text
+24 words ──► seed ──► SHRINCS key = pk_seed ‖ stateless_root ‖ stateful_root   (48 B public key)
+                         │
+        message = program_id ‖ vault ‖ action ‖ nonce ‖ params,   ctx = "enshrinc:v1"
+                         │
+        ┌────────────────┴────────────────┐
+   stateful leaf #i (725 B)        stateless (5 777 B)
+        └────────────────┬────────────────┘
+                         ▼
+         on-chain verify via sol_sha256 (~180 CU per hash)
+```
+
+On-chain cost (Mollusk, full `withdraw_sol` instruction):
+
+| Signature | Bytes | Compute units |
+|---|---:|---:|
+| Stateful BXMSS-12, any leaf | 725 | ~57 000 |
+| Stateless (measured range) | 5 777 | 276 000 – 335 000 |
+| Stateless, theoretical worst case | 5 777 | ~530 000 (limit is 1.4M) |
+
+The verifier (`crates/shrincs-verify`) is `no_std`, has no allocator on the verify path, and passes every BIP test vector in Rust and in WASM, byte for byte. Details: [`docs/shrincs-notes.md`](docs/shrincs-notes.md).
+
+## Architecture
+
+<p align="center">
+  <img src="docs/github/architecture.png" alt="Enshrinc architecture: browser signs, signature chunks go to a SigBuffer PDA, the program verifies and moves funds from the Vault PDA; session keys swap via Jupiter, pump.fun and PumpSwap" width="100%">
+</p>
+
+1. **Browser** derives the SHRINCS key from 24 words and signs locally.
+2. The signature is uploaded into a **SigBuffer PDA** (`["sigbuf", vault, authority]`) — one chunk for stateful, several for stateless.
+3. The **Enshrinc program** checks `sha256(message)`, verifies the signature, enforces the nonce and the leaf counter, then moves funds out of the **Vault PDA**.
+4. For trading, a **session key** executes `session_swap` within its signed rules. The **relayer** co-signs and pays fees, but can never move vault funds on its own.
+
+## Security model
+
+**What is signed.** Every SHRINCS signature covers
+`program_id ‖ vault ‖ action ‖ nonce (u64 LE) ‖ params` with SHRINCS context `ctx = "enshrinc:v1"`.
+A signature for one program, one vault, one action and one nonce cannot be replayed anywhere else.
+
+| Action | Params |
 |---|---|
-| `crates/shrincs-verify` | `no_std` Rust SHRINCS (BIP draft v0.2.0). `verify` without alloc, `sol_sha256` syscall on Solana; `sign` feature: keygen + sign. Passes all BIP test vectors. |
-| `crates/shrincs-wasm`, `packages/shrincs-js` | Browser build: 24 words → key, sign, verify (same Rust code). |
-| `programs/enshrinc_wallet` | Anchor program: `create_vault`, chunked `SigBuffer`, `withdraw_sol`, `withdraw_spl`, on-chain stateful-leaf counter, nonce replay protection. |
-| `tests/wallet` | Mollusk tests: CU table, attack cases. |
-| `vectors/` | BIP test vectors (fingerprints match the BIP repo). |
-| `docs/shrincs-notes.md` | Spec version, parameters, key derivation. |
-| `docs/SPIKE-0.md` | Phase-0 results (CU, sizes, costs, protocol). |
+| `withdraw_sol` | `recipient ‖ amount` |
+| `withdraw_spl` | `mint ‖ destination ‖ amount` |
+| `create_session` / `update_session` | `session_key ‖ rules` |
+| `revoke_session` | `session_key` |
 
-```
-bash scripts/test-all.sh       # vectors (Rust + WASM), program build, Mollusk tests
-bash scripts/localnet-e2e.sh   # deploy to solana-test-validator and run a live flow
+**Nonce.** Each vault keeps a `nonce`; it is part of the signed message and is incremented after every successful action. Old signatures are dead after use.
+
+**On-chain leaf counter.** A stateful (WOTS+C) leaf is safe only if it signs one message, ever. Enshrinc reserves and **burns the leaf on-chain** (`vault.next_leaf += 1`) in `open_sig_buffer`, *before* the browser signs. The browser takes the leaf index from the chain, never from local state, so two devices can never reuse a leaf. A burned leaf is never accepted again. Reserving a leaf requires the guardian's co-signature (so strangers cannot burn your 4 096 leaves); the stateless path needs no reservation, so the guardian can never block a withdrawal.
+
+**Pause never blocks withdrawals.** The admin can only change `Config` (treasury, relayer, pause). Pause stops `create_vault` and `session_swap`. `withdraw_sol` and `withdraw_spl` **do not read `Config` at all**.
+
+**Session key limits** (signed by SHRINCS, stored on-chain, checked on every `session_swap`):
+
+| Rule | Enforcement |
+|---|---|
+| Token allow-list (up to 8 mints) or "any token" mode | mint must match |
+| Allowed routes | bitmask over Jupiter v6, pump.fun, PumpSwap; router program id must match |
+| Per-trade cap, daily cap (lamports) | `amount_in ≤ per_trade`, `spent_today + amount_in ≤ daily` |
+| Max slippage | `min_out ≥ quote × (1 − slippage)` |
+| Expiry | `now < expires_at` |
+| Platform fee | `≤ MAX_FEE_BPS` = 1 %, hard-coded; the admin cannot raise it |
+
+The program also compares the vault's balances **before and after** the swap: everything the router returns must land back in the vault, and the only lamports that may leave are `amount_in` and the capped fee. The router never sees the relayer, foreign token accounts or other program state accounts. The guardian can **revoke** a session key at any time, but can never create one or move funds.
+
+**Who can do what**
+
+| Role | Can | Cannot |
+|---|---|---|
+| SHRINCS key (user) | withdraw, create/update/revoke session keys | — |
+| Session key | swap within its rules, back into the vault | withdraw, exceed limits, touch other tokens |
+| Guardian (user's login wallet) | co-sign a leaf reservation, revoke session keys | move funds, create sessions, block stateless withdrawals |
+| Relayer | pay fees, co-sign swaps | move funds without a valid session key |
+| Admin | set treasury / relayer / pause | touch vaults, block withdrawals, raise fee above 1 % |
+
+Attack cases covered by tests (`tests/wallet`): empty or garbage signature, wrong key, replay (old and current nonce), corrupted signature, swapped recipient or amount, signature copied into another buffer, leaf reuse, leaf without reservation, reservation without guardian, writing into another user's buffer, withdrawing below rent, closing the vault via `close_sig_buffer`, `init_config` by a non-deployer, session limits and foreign accounts in swaps.
+
+Found a problem? See [SECURITY.md](SECURITY.md).
+
+## Repository layout
+
+```text
+enshrinc/
+├── programs/enshrinc/        Solana program (Pinocchio, no_std): vaults, SigBuffer, withdrawals, session keys, swaps
+├── crates/
+│   ├── shrincs-verify/       no_std SHRINCS (BIP draft v0.2.0): verify (sol_sha256 on-chain) + keygen/sign feature
+│   └── shrincs-wasm/         Browser build of the same code: 24 words → key, sign, verify
+├── packages/
+│   ├── shrincs-js/           JS wrapper around the WASM + BIP vector test
+│   └── enshrinc-sdk/         TypeScript SDK: instruction builders, PDAs, message encoding
+├── tests/
+│   ├── wallet/               Mollusk tests: CU table, attack cases, session swaps
+│   └── mock_router/          Test router loaded at the Jupiter program id
+├── vectors/                  BIP test vectors (fingerprints match the BIP repo)
+├── scripts/                  test-all.sh, localnet-e2e.sh, e2e.ts
+└── docs/                     Spec notes, phase-0 results, GitHub artwork
 ```
 
-Principles: the SHRINCS key and signing exist only in the user's browser. No server, relayer or admin key can move vault funds.
+The web app (`app.enshrinc.com`) and backend land here as they stabilise; see the [Roadmap](#roadmap).
+
+## Build and test
+
+**Requirements:** Rust stable, [Solana / Agave CLI](https://docs.anza.xyz/cli/install) 4.x (`cargo build-sbf`, platform-tools v1.57), Node.js 24, `wasm32-unknown-unknown` target.
+
+```bash
+# 1. SHRINCS verifier: all BIP vectors + negative cases
+cargo test --release -p shrincs-verify --features sign
+
+# 2. WASM build + the same vectors in Node
+rustup target add wasm32-unknown-unknown
+cargo build --release -p shrincs-wasm --target wasm32-unknown-unknown
+npm ci && node packages/shrincs-js/test.ts
+
+# 3. Program + test router (sBPF v3), then Mollusk tests
+(cd programs/enshrinc   && cargo build-sbf --arch v3)
+(cd tests/mock_router   && cargo build-sbf --arch v3)
+cargo test --release -p wallet-tests --test program -- --nocapture --test-threads=1
+
+# Everything above in one go
+bash scripts/test-all.sh
+
+# Live flow on solana-test-validator (deploy + WASM-signed withdrawals)
+bash scripts/localnet-e2e.sh
+```
+
+CI runs the same steps on every push and fails if `enshrinc.so` grows beyond **200 KB** (deploy-cost budget).
+
+## Program address and verified build
+
+| Network | Program ID | Status |
+|---|---|---|
+| Mainnet-beta | [`HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT`](https://explorer.solana.com/address/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT) | Address reserved, deployment pending |
+| Localnet | same ID | Tested end-to-end ([log](docs/e2e-127_0_0_1.json)) |
+
+After the mainnet deployment the build will be verified with [`solana-verify`](https://github.com/Ellipsis-Labs/solana-verifiable-build) against this repository, and the OtterSec verification link will appear here.
+
+## Roadmap
+
+- [x] **Phase 0** — SHRINCS verifier in `no_std` Rust; all BIP vectors (Rust + WASM); on-chain verification in one transaction
+- [x] Vault program on Pinocchio: SigBuffer, on-chain leaf counter, nonce, SOL/SPL withdrawals (62.8 KB)
+- [x] Session keys with on-chain limits; `session_swap` via Jupiter with before/after balance checks
+- [x] TypeScript SDK + live localnet end-to-end
+- [ ] Direct pump.fun / PumpSwap routes
+- [ ] Web app at [app.enshrinc.com](https://app.enshrinc.com) (key in the browser, guardian login)
+- [ ] Relayer, indexer, admin and monitoring
+- [ ] Mainnet deployment + verified build
+- [ ] External audit
+
+## Docs
+
+- [`docs/shrincs-notes.md`](docs/shrincs-notes.md) — SHRINCS spec version, parameters, signature sizes, key derivation
+- [`docs/SPIKE-0.md`](docs/SPIKE-0.md) — phase-0 results: CU, sizes, deployment cost, protocol notes
+- [`SECURITY.md`](SECURITY.md) — reporting vulnerabilities, scope
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — workflow, labels, checks
+- [`CHANGELOG.md`](CHANGELOG.md) — releases
+- SHRINCS BIP draft — [github.com/SHRINCS/shrincs-bip](https://github.com/SHRINCS/shrincs-bip)
+
+## License
+
+[MIT](LICENSE) © 2026 Enshrinc contributors

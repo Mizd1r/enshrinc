@@ -10,3 +10,12 @@ test-ledger/
 # internal planning docs (not for the public repo)
 TZ.md
 PLAN.md
+
+# private ops docs and raw brand sources
+docs/SERVER.md
+brand/
+*.pem
+secrets*
+id.json
+docs/github/render_assets.py
+docs/github/poster-refs.md
