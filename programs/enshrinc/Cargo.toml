@@ -1,0 +1,33 @@
+[package]
+name = "enshrinc"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Enshrinc: Solana wallet program controlled by SHRINCS post-quantum signatures (Pinocchio)"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+no-entrypoint = []
+
+[dependencies]
+pinocchio = { version = "0.12", default-features = false, features = ["cpi", "copy"] }
+shrincs-verify = { path = "../../crates/shrincs-verify" }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+[profile.release.package.shrincs-verify]
+overflow-checks = false
+opt-level = 3
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
+
+[workspace]

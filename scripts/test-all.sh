@@ -11,7 +11,8 @@ cargo test --release --offline -p shrincs-wasm 2>&1 | grep -E "^test |test resul
 echo "== 3. WASM build + BIP vectors in Node"
 cargo build --release --offline -p shrincs-wasm --target wasm32-unknown-unknown 2>&1 | grep -E "^error" || true
 node packages/shrincs-js/test.ts 2>&1 | grep -v ExperimentalWarning
-echo "== 4. program build (sbf v3) + Mollusk tests"
-(cd programs/enshrinc_wallet && cargo build-sbf --arch v3 2>&1 | grep -E "^error" || true)
-echo "so_bytes=$(stat -c%s programs/enshrinc_wallet/target/deploy/enshrinc_wallet.so)"
-cargo test --release --offline -p wallet-tests -- --nocapture --test-threads=1 2>&1 | grep -vE "Program log|DEBUG|^\s*$" | sed -n '/running [1-9]/,/test result/p'
+echo "== 4. program build (sbf v3, Pinocchio) + mock router + Mollusk tests"
+(cd programs/enshrinc && cargo build-sbf --arch v3 2>&1 | grep -E "^error|Error:" || true)
+(cd tests/mock_router && cargo build-sbf --arch v3 2>&1 | grep -E "^error|Error:" || true)
+echo "so_bytes=$(stat -c%s programs/enshrinc/target/deploy/enshrinc.so)"
+cargo test --release --offline -p wallet-tests --test program -- --nocapture --test-threads=1 2>&1 | grep -E "^test |CU|bytes|rejected|test result"

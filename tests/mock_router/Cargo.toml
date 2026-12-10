@@ -1,0 +1,22 @@
+[package]
+name = "mock_router"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Test-only router: replays token ops given in instruction data (honest or malicious swaps)"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+pinocchio = { version = "0.12", default-features = false, features = ["cpi", "copy"] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
+
+[workspace]

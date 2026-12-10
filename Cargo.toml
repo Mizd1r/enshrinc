@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/shrincs-verify", "crates/shrincs-wasm", "tests/wallet"]
-exclude = ["programs/enshrinc_wallet"]
+exclude = ["programs/enshrinc", "tests/mock_router"]
 
 [profile.release]
 lto = "fat"

@@ -3,12 +3,13 @@ name = "wallet-tests"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Mollusk tests + CU measurements for programs/enshrinc_wallet (loads target/deploy/enshrinc_wallet.so)"
+description = "Mollusk tests for programs/enshrinc (loads target/deploy/enshrinc.so and the mock router)"
 
 [dependencies]
 
 [dev-dependencies]
 shrincs-verify = { path = "../../crates/shrincs-verify", features = ["sign"] }
+enshrinc = { path = "../../programs/enshrinc" }
 mollusk-svm = "0.17.1"
 mollusk-svm-programs-token = "0.17.1"
 solana-account = "5"

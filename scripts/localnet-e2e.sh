@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build, start a fresh solana-test-validator, deploy enshrinc_wallet (upgradeable loader), run scripts/e2e.ts.
+# TODO(phase 1): rewrite for programs/enshrinc with packages/enshrinc-sdk (old Anchor flow removed).
 set -euo pipefail
 export PATH=$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH
 cd "$(dirname "$0")/.."
