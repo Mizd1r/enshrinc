@@ -4,9 +4,13 @@
   "type": "module",
   "scripts": {
     "test:wasm": "node packages/shrincs-js/test.ts",
-    "e2e:localnet": "bash scripts/localnet-e2e.sh"
+    "e2e:localnet": "bash scripts/localnet-e2e.sh",
+    "test:api": "npm test -w @enshrinc/api"
   },
   "dependencies": {
     "@solana/web3.js": "^1.98.0"
-  }
+  },
+  "workspaces": [
+    "apps/api"
+  ]
 }

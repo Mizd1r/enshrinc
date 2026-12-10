@@ -1,0 +1,112 @@
+// Postgres: schema migrations (append-only list) and the pool.
+import pg from "pg";
+
+export type Db = pg.Pool;
+
+const MIGRATIONS: string[] = [
+  // 1: core
+  `CREATE TABLE users (
+     id BIGSERIAL PRIMARY KEY,
+     privy_did TEXT UNIQUE NOT NULL,
+     wallet TEXT,                       -- Privy Solana wallet = vault guardian, holds $ENSHRINC for tiers
+     beta_tier TEXT,                    -- admin override while no CA is set
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+     last_seen TIMESTAMPTZ NOT NULL DEFAULT now()
+   );
+   CREATE TABLE vaults (
+     address TEXT PRIMARY KEY,
+     user_id BIGINT NOT NULL REFERENCES users(id),
+     pubkey TEXT NOT NULL,              -- SHRINCS public key, hex (48 B)
+     guardian TEXT NOT NULL,
+     shape SMALLINT NOT NULL,
+     depth SMALLINT NOT NULL,
+     created_sig TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+     index_cursor TEXT,                 -- newest signature already indexed for the vault address
+     indexed_at TIMESTAMPTZ
+   );
+   CREATE INDEX vaults_user ON vaults(user_id);
+   CREATE TABLE token_accounts (       -- vault-owned token accounts the indexer follows
+     address TEXT PRIMARY KEY,
+     vault TEXT NOT NULL REFERENCES vaults(address),
+     mint TEXT NOT NULL,
+     index_cursor TEXT
+   );
+   CREATE TABLE events (
+     id BIGSERIAL PRIMARY KEY,
+     vault TEXT NOT NULL,
+     sig TEXT NOT NULL,
+     ix SMALLINT NOT NULL DEFAULT 0,    -- position inside the tx (several events per tx)
+     kind TEXT NOT NULL,                -- deposit | withdraw | swap | session_create | session_update | session_revoke | vault_create | rejected
+     ok BOOLEAN NOT NULL DEFAULT true,
+     mint TEXT,                         -- null = SOL
+     amount NUMERIC,                    -- raw units of mint (deposit/withdraw), token side of swaps
+     sol_amount NUMERIC,                -- lamports (swap SOL side, SOL deposit/withdraw)
+     side TEXT,                         -- buy | sell
+     fee NUMERIC,                       -- platform fee, lamports
+     session_key TEXT,
+     counterparty TEXT,                 -- deposit source / withdraw destination
+     error TEXT,
+     slot BIGINT,
+     block_time TIMESTAMPTZ,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+     UNIQUE (sig, vault, ix, kind)
+   );
+   CREATE INDEX events_vault_time ON events(vault, id DESC);
+   CREATE INDEX events_kind_time ON events(kind, created_at DESC);
+   CREATE TABLE relayer_txs (          -- every tx the relayer paid for
+     sig TEXT PRIMARY KEY,
+     kind TEXT NOT NULL,
+     vault TEXT,
+     user_id BIGINT,
+     net_lamports BIGINT NOT NULL DEFAULT 0, -- relayer balance outflow (negative = rent refunded)
+     ok BOOLEAN,
+     error TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   );
+   CREATE INDEX relayer_txs_time ON relayer_txs(created_at DESC);
+   CREATE TABLE settings (
+     key TEXT PRIMARY KEY,
+     value JSONB NOT NULL,
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+     updated_by TEXT
+   );
+   CREATE TABLE app_errors (           -- RPC / swap / indexer failures for monitoring
+     id BIGSERIAL PRIMARY KEY,
+     source TEXT NOT NULL,
+     message TEXT NOT NULL,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   );`,
+];
+
+export async function connectDb(url: string): Promise<Db> {
+  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  await migrate(pool);
+  return pool;
+}
+
+export async function migrate(pool: Db) {
+  const c = await pool.connect();
+  try {
+    await c.query("SELECT pg_advisory_lock(727001)");
+    await c.query("CREATE TABLE IF NOT EXISTS schema_migrations (version INT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+    const { rows } = await c.query("SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations");
+    for (let v = Number(rows[0].v) + 1; v <= MIGRATIONS.length; v++) {
+      await c.query("BEGIN");
+      await c.query(MIGRATIONS[v - 1]);
+      await c.query("INSERT INTO schema_migrations(version) VALUES ($1)", [v]);
+      await c.query("COMMIT");
+    }
+  } catch (err) {
+    await c.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    await c.query("SELECT pg_advisory_unlock(727001)").catch(() => {});
+    c.release();
+  }
+}
+
+export async function logError(db: Db, source: string, err: unknown) {
+  const message = String((err as any)?.message ?? err).slice(0, 2000);
+  await db.query("INSERT INTO app_errors(source, message) VALUES ($1, $2)", [source, message]).catch(() => {});
+}

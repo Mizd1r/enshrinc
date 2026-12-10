@@ -243,3 +243,90 @@ export function explainError(e: unknown): string {
   const code = m[0].includes("0x") ? parseInt(m[1], 16) : parseInt(m[1], 10);
   return ERRORS[code] ?? `Program error ${code}`;
 }
+
+// ---------- associated token accounts ----------
+export const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+export function ata(owner: PublicKey, mint: PublicKey, tokenProgram = TOKEN_PROGRAM) {
+  return PublicKey.findProgramAddressSync([owner.toBytes(), tokenProgram.toBytes(), mint.toBytes()], ATA_PROGRAM)[0];
+}
+/** CreateIdempotent: no-op if the ATA already exists. */
+export function createAtaIdempotent(payer: PublicKey, owner: PublicKey, mint: PublicKey, tokenProgram = TOKEN_PROGRAM) {
+  return new TransactionInstruction({
+    programId: ATA_PROGRAM, data: Buffer.from([1]),
+    keys: [
+      { pubkey: payer, isSigner: true, isWritable: true }, { pubkey: ata(owner, mint, tokenProgram), isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: false }, { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false }, { pubkey: tokenProgram, isSigner: false, isWritable: false },
+    ],
+  });
+}
+
+// ---------- SHRINCS actions (one description shared by the browser and the relayer) ----------
+/**
+ * An owner action authorised by a SHRINCS signature. The browser MUST build the signed bytes
+ * itself with `actionMessage` (nonce read from chain), never sign bytes handed to it by a server.
+ */
+export type OwnerAction =
+  | { kind: "withdraw_sol"; to: PublicKey; amount: bigint }
+  | { kind: "withdraw_spl"; mint: PublicKey; to: PublicKey; amount: bigint; tokenProgram?: PublicKey }
+  | { kind: "create_session"; key: PublicKey; rules: Rules }
+  | { kind: "update_session"; key: PublicKey; rules: Rules }
+  | { kind: "revoke_session"; key: PublicKey };
+
+export const ACTION_OF: Record<OwnerAction["kind"], number> = {
+  withdraw_sol: ACTION.WITHDRAW_SOL, withdraw_spl: ACTION.WITHDRAW_SPL, create_session: ACTION.CREATE_SESSION,
+  update_session: ACTION.UPDATE_SESSION, revoke_session: ACTION.REVOKE_SESSION,
+};
+/** SPL withdrawals go to the recipient's associated token account. */
+export function actionParams(a: OwnerAction): Uint8Array {
+  switch (a.kind) {
+    case "withdraw_sol": return Enshrinc.params.withdrawSol(a.to, a.amount);
+    case "withdraw_spl": return Enshrinc.params.withdrawSpl(a.mint, ata(a.to, a.mint, a.tokenProgram ?? TOKEN_PROGRAM), a.amount);
+    case "create_session": return Enshrinc.params.createSession(a.key, a.rules);
+    case "update_session": return Enshrinc.params.updateSession(a.key, a.rules);
+    case "revoke_session": return Enshrinc.params.revokeSession(a.key);
+  }
+}
+export function actionMessage(p: Enshrinc, vault: PublicKey, nonce: bigint, a: OwnerAction) {
+  return p.message(vault, ACTION_OF[a.kind], nonce, actionParams(a));
+}
+/** The program instruction that consumes the uploaded signature (authority = whoever opened the buffer). */
+export function actionInstruction(p: Enshrinc, authority: PublicKey, vault: PublicKey, a: OwnerAction, rentDest = authority) {
+  switch (a.kind) {
+    case "withdraw_sol": return p.withdrawSol(authority, vault, a.to, a.amount);
+    case "withdraw_spl": {
+      const tp = a.tokenProgram ?? TOKEN_PROGRAM;
+      return p.withdrawSpl(authority, vault, ata(vault, a.mint, tp), a.mint, ata(a.to, a.mint, tp), a.amount, tp);
+    }
+    case "create_session": return p.createSession(authority, vault, a.key, a.rules);
+    case "update_session": return p.updateSession(authority, vault, a.key, a.rules);
+    case "revoke_session": return p.revokeSession(authority, vault, a.key, rentDest);
+  }
+}
+/** JSON form used by the HTTP API (amounts as decimal strings, keys as base58). */
+export function actionFromJson(j: any): OwnerAction {
+  const pk = (s: unknown) => new PublicKey(String(s));
+  const amt = (s: unknown) => { const v = BigInt(String(s)); if (v <= 0n) throw new Error("amount must be > 0"); return v; };
+  switch (j?.kind) {
+    case "withdraw_sol": return { kind: j.kind, to: pk(j.to), amount: amt(j.amount) };
+    case "withdraw_spl": return { kind: j.kind, mint: pk(j.mint), to: pk(j.to), amount: amt(j.amount), tokenProgram: j.tokenProgram ? pk(j.tokenProgram) : undefined };
+    case "create_session": case "update_session": return { kind: j.kind, key: pk(j.key), rules: rulesFromJson(j.rules) };
+    case "revoke_session": return { kind: j.kind, key: pk(j.key) };
+    default: throw new Error("unknown action kind");
+  }
+}
+export function rulesFromJson(r: any): Rules {
+  return {
+    mode: r.mode === "any" || r.mode === MODE.ANY ? MODE.ANY : MODE.ALLOWLIST,
+    routes: Number(r.routes), maxSlippageBps: Number(r.maxSlippageBps),
+    perTradeLamports: BigInt(String(r.perTradeLamports)), dailyLamports: BigInt(String(r.dailyLamports)),
+    expiresAt: BigInt(String(r.expiresAt)), mints: (r.mints ?? []).map((m: string) => new PublicKey(m)),
+  };
+}
+export function rulesToJson(r: Rules) {
+  return {
+    mode: r.mode === MODE.ANY ? "any" : "allowlist", routes: r.routes, maxSlippageBps: r.maxSlippageBps,
+    perTradeLamports: r.perTradeLamports.toString(), dailyLamports: r.dailyLamports.toString(),
+    expiresAt: Number(r.expiresAt), mints: r.mints.map((m) => m.toBase58()),
+  };
+}

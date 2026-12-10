@@ -1,0 +1,28 @@
+{
+  "name": "@enshrinc/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test test/unit.test.ts",
+    "test:localnet": "bash ../../scripts/api-localnet.sh",
+    "openapi": "node src/openapi-export.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/swagger": "^9.10.0",
+    "@fastify/swagger-ui": "^6.1.5",
+    "@noble/curves": "^1.9.7",
+    "bs58": "^4.0.1",
+    "fastify": "^5.12.8",
+    "ioredis": "^6.1.1",
+    "jose": "^6.3.1",
+    "pg": "^8.23.1"
+  }
+}

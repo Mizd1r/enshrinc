@@ -1,0 +1,284 @@
+// HTTP API (Fastify). The front end is a thin client over these routes; the spec is served at
+// /v1/openapi.json and Swagger UI at /docs.
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import swagger from "@fastify/swagger";
+import swaggerUi from "@fastify/swagger-ui";
+import cors from "@fastify/cors";
+import rateLimit from "@fastify/rate-limit";
+import { timingSafeEqual } from "node:crypto";
+import { PublicKey } from "@solana/web3.js";
+import type { Ctx } from "./ctx.ts";
+import { ApiError, bad } from "./errors.ts";
+import { featureVisible } from "./settings.ts";
+import { userTier } from "./tiers.ts";
+import * as V from "./vaults.ts";
+import * as A from "./actions.ts";
+import * as W from "./swap.ts";
+import { WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
+import { str, int, num, bool, nul, arr, obj, strict, b58, u64s, errors, Tier, Action, TxToSign, TokenInfo, VaultInfo, Session, Event } from "./schemas.ts";
+
+export const VERSION = "0.1.0";
+
+export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown } = {}): Promise<FastifyInstance> {
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: c.env.trustProxy, bodyLimit: 64 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: "array" } } });
+
+  await app.register(cors, { origin: c.env.production ? c.env.corsOrigins : true, methods: ["GET", "POST"], maxAge: 600 });
+  await app.register(rateLimit, {
+    global: true, max: async () => (await c.settings.get()).relayer.perIpPerMinute, timeWindow: 60_000,
+    ...(opts.redis ? { redis: opts.redis as any, nameSpace: "enshrinc:rl:" } : {}),
+    errorResponseBuilder: (_req, ctx) => ({ statusCode: 429, error: "limit", message: `Too many requests; retry in ${Math.ceil(ctx.ttl / 1000)}s` }),
+  });
+  await app.register(swagger, {
+    openapi: {
+      openapi: "3.0.3",
+      info: {
+        title: "Enshrinc internal API", version: VERSION,
+        description: [
+          "Backend for the Enshrinc web app: SHRINCS wallet (vault) creation, owner actions signed by SHRINCS in the browser, session-key trading through the relayer, balances, history, tiers.",
+          "",
+          "Security model: funds move only with a SHRINCS signature (built and signed in the browser) or a session-key swap whose result returns to the same vault; the on-chain program enforces both. This API is a courier and fee payer: it never holds a key that can move user funds.",
+          "",
+          "Auth: `Authorization: Bearer <Privy access token>`. Amounts are decimal strings in base units (lamports / raw token units).",
+          "",
+          "Two-step transactions: endpoints that need an outside signature return `tx` = { id, message, signers }. Deserialize `message` (base64 v0 message), sign it with the listed key(s) and call `POST /v1/tx/{id}/submit`.",
+        ].join("\n"),
+      },
+      servers: [{ url: "https://api.enshrinc.com" }],
+      components: { securitySchemes: { privy: { type: "http", scheme: "bearer", description: "Privy access token" } } },
+      tags: [
+        { name: "public" }, { name: "account" }, { name: "vault" }, { name: "actions", description: "SHRINCS-signed owner actions" },
+        { name: "trading", description: "Session-key swaps through the relayer" }, { name: "token", description: "$ENSHRINC" }, { name: "hooks" },
+      ],
+    },
+  });
+  await app.register(swaggerUi, { routePrefix: "/docs" });
+
+  app.setErrorHandler((err: any, req, reply) => {
+    if (err instanceof ApiError) return reply.status(err.status).send({ error: err.code, message: err.message, ...err.details });
+    if (err.validation) return reply.status(400).send({ error: "bad_request", message: err.message });
+    if (err.statusCode === 429) return reply.status(429).send({ error: "limit", message: err.message });
+    req.log.error(err);
+    return reply.status(500).send({ error: "internal", message: "Internal error" });
+  });
+
+  const auth = (req: FastifyRequest) => c.auth.user(req);
+  const sec = [{ privy: [] }];
+  const vaultParam = strict({ address: b58("vault address") }, ["address"]);
+  const owned = async (req: FastifyRequest) => {
+    const u = await auth(req);
+    const { address } = req.params as { address: string };
+    await V.ownedVault(c, u, address);
+    return { u, address };
+  };
+
+  app.get("/v1/openapi.json", { schema: { hide: true } }, async () => (app as any).swagger());
+
+  // ---------------- public ----------------
+  app.get("/health", { schema: { hide: true } }, async () => {
+    const [db, slot] = await Promise.all([c.db.query("SELECT 1").then(() => true).catch(() => false), c.chain.conn.getSlot().catch(() => null)]);
+    return { ok: db && slot !== null, db, slot, version: VERSION };
+  });
+
+  app.get("/v1/config", {
+    schema: {
+      tags: ["public"], summary: "Public settings the app needs on load",
+      response: {
+        200: obj({
+          programId: str(), relayer: str(), network: str(), version: str(),
+          token: obj({ ca: nul(str("null = beta: no price, no buy, tiers chosen by admin")), symbol: str(), priceUsd: nul(num()) }),
+          beta: bool(), tiers: arr(Tier), routes: obj({ jupiter: bool(), pumpfun: bool(), pumpswap: bool() }),
+          pause: obj({ trading: bool(), deposits: bool() }), features: obj({}, [], { description: "hidden updates that are switched on: id -> true" }),
+        }),
+      },
+    },
+  }, async () => {
+    const s = await c.settings.get();
+    const price = s.token.ca ? (await c.market.prices([s.token.ca]).catch(() => new Map())).get(s.token.ca) ?? null : null;
+    const features = Object.fromEntries(Object.entries(s.features).filter(([, v]) => featureVisible(v, false)).map(([k]) => [k, true]));
+    return {
+      programId: c.chain.program.programId.toBase58(), relayer: c.chain.relayer.publicKey.toBase58(), network: c.env.rpcUrl.includes("devnet") ? "devnet" : c.env.rpcUrl.includes("127.0.0.1") || c.env.rpcUrl.includes("localhost") ? "localnet" : "mainnet-beta",
+      version: VERSION, token: { ca: s.token.ca, symbol: s.token.symbol, priceUsd: price }, beta: !s.token.ca,
+      tiers: s.tiers.map((t) => ({ ...t, features: Object.fromEntries(Object.entries(t.features).filter(([k]) => featureVisible((s.features as any)[k] ?? "off", false))) })),
+      routes: s.routes, pause: s.pause, features,
+    };
+  });
+
+  app.get("/v1/tokens/search", {
+    schema: { tags: ["public"], summary: "Search tokens by name, symbol or mint", querystring: strict({ q: str("", { minLength: 1, maxLength: 64 }) }, ["q"]), response: { 200: obj({ items: arr(TokenInfo) }), ...errors } },
+  }, async (req) => ({ items: await c.market.search((req.query as any).q) }));
+
+  app.get("/v1/tokens/:mint", {
+    schema: { tags: ["public"], summary: "Token card: price, market cap, liquidity, stage", params: strict({ mint: b58() }, ["mint"]), response: { 200: TokenInfo, ...errors } },
+  }, async (req) => {
+    const { mint } = req.params as { mint: string };
+    const t = (await c.market.tokens([mint])).get(mint);
+    if (!t) throw new ApiError(404, "not_found", "Token not found");
+    return t;
+  });
+
+  app.get("/v1/prices", {
+    schema: { tags: ["public"], summary: "USD prices", querystring: strict({ mints: str("comma-separated mints, max 50") }, ["mints"]), response: { 200: obj({ prices: obj({}) }), ...errors } },
+  }, async (req) => {
+    const mints = String((req.query as any).mints).split(",").filter(Boolean).slice(0, 50);
+    for (const m of mints) try { new PublicKey(m); } catch { throw bad(`Bad mint ${m}`); }
+    return { prices: Object.fromEntries(await c.market.prices(mints)) };
+  });
+
+  // ---------------- account ----------------
+  app.get("/v1/me", {
+    schema: {
+      tags: ["account"], security: sec, summary: "Current user, vaults and tier", querystring: strict({ fresh: str("1 = re-read holdings now (after buying $ENSHRINC)", { enum: ["0", "1", "true", "false"] }) }),
+      response: {
+        200: obj({
+          user: obj({ id: int(), wallet: nul(str("Privy Solana wallet: guardian + tier holdings")), wallets: arr(str()) }),
+          vaults: arr(obj({ address: str(), pubkey: str(), guardian: str(), depth: int(), createdAt: str() })),
+          tier: obj({ tier: Tier, beta: bool(), priceUsd: nul(num()), holdings: nul(obj({ amount: str(), decimals: int(), usd: num() })), next: nul(obj({ tier: Tier, usdMissing: num() })) }),
+        }),
+        ...errors,
+      },
+    },
+  }, async (req) => {
+    const u = await auth(req);
+    const [vaults, tier] = await Promise.all([V.listVaults(c, u), userTier(c, u, ["1", "true"].includes((req.query as any).fresh))]);
+    for (const v of vaults) c.poke(v.address);
+    return { user: { id: u.id, wallet: u.wallet, wallets: u.wallets }, vaults, tier };
+  });
+
+  // ---------------- vault ----------------
+  app.post("/v1/vaults", {
+    schema: {
+      tags: ["vault"], security: sec, summary: "Create the SHRINCS wallet (relayer pays) or link an existing one (recovery)",
+      description: "The vault address is derived from the SHRINCS public key and the guardian (Privy wallet). Same 24 words + same Privy login on a new device = same vault, which is linked instead of created.",
+      body: strict({ pubkey: str("SHRINCS public key, 48 bytes hex", { pattern: "^[0-9a-fA-F]{96}$" }), guardian: b58("one of your Privy Solana wallets (default: primary)"), depth: int() }, ["pubkey"]),
+      response: { 200: obj({ address: str(), created: bool(), signature: nul(str()) }), ...errors },
+    },
+  }, async (req) => V.createOrLinkVault(c, await auth(req), req.body as any));
+
+  app.get("/v1/vaults/:address", { schema: { tags: ["vault"], security: sec, summary: "On-chain vault state (nonce, signature slots, SOL)", params: vaultParam, response: { 200: VaultInfo, ...errors } } },
+    async (req) => { const { address } = await owned(req); return V.vaultInfo(c, address); });
+
+  app.get("/v1/vaults/:address/balances", {
+    schema: {
+      tags: ["vault"], security: sec, summary: "SOL and token balances in USD", params: vaultParam,
+      response: {
+        200: obj({
+          vault: VaultInfo, totalUsd: num(), sol: obj({ lamports: str("spendable (minus rent reserve)"), priceUsd: nul(num()), usd: nul(num()) }),
+          tokens: arr(obj({ mint: str(), amount: str(), decimals: int(), uiAmount: num(), tokenProgram: str(), accounts: arr(str()), symbol: nul(str()), name: nul(str()), icon: nul(str()), priceUsd: nul(num()), usd: nul(num()) })),
+        }),
+        ...errors,
+      },
+    },
+  }, async (req) => { const { address } = await owned(req); c.poke(address); return V.balances(c, address); });
+
+  app.get("/v1/vaults/:address/sessions", { schema: { tags: ["vault"], security: sec, summary: "Session keys with rules and today's remaining limit", params: vaultParam, response: { 200: obj({ items: arr(Session) }), ...errors } } },
+    async (req) => { const { address } = await owned(req); return { items: await V.sessions(c, address) }; });
+
+  app.get("/v1/vaults/:address/history", {
+    schema: {
+      tags: ["vault"], security: sec, summary: "Deposits, withdrawals, trades (per key), key changes, rejected txs", params: vaultParam,
+      querystring: strict({ before: int("cursor from `next`"), limit: int(), kind: str() }), response: { 200: obj({ items: arr(Event), next: nul(int()) }), ...errors },
+    },
+  }, async (req) => { const { address } = await owned(req); return V.history(c, address, req.query as any); });
+
+  app.get("/v1/vaults/:address/positions", {
+    schema: {
+      tags: ["trading"], security: sec, summary: "Open positions and PnL (average cost, SOL)", params: vaultParam,
+      response: { 200: obj({ positions: arr(obj({ mint: str(), symbol: nul(str()), icon: nul(str()), decimals: nul(int()), amount: str(), trades: int(), costBasisLamports: num(), valueLamports: nul(num()), realizedPnlLamports: num(), unrealizedPnlLamports: nul(num()), feesLamports: num() })) }), ...errors },
+    },
+  }, async (req) => { const { address } = await owned(req); return V.positions(c, address); });
+
+  // ---------------- SHRINCS actions ----------------
+  app.post("/v1/actions/prepare", {
+    schema: {
+      tags: ["actions"], security: sec, summary: "Step 1: nonce and signature slot for an owner action",
+      description: "Returns the vault nonce and the stateful leaf to sign with. `message` is informational: the browser must rebuild the bytes with the SDK (`actionMessage(program, vault, nonce, action)`) and sign those, so a compromised server cannot get a different action signed.",
+      body: strict({ vault: b58(), action: Action as any, mode: str("default: stateful while slots remain", { enum: ["stateful", "stateless"] }) }, ["vault", "action"]),
+      response: { 200: obj({ id: str(), nonce: str(), leaf: nul(str("stateful leaf to sign with; null = stateless")), mode: str(), message: str("hex, informational"), domain: str() }), ...errors },
+    },
+  }, async (req) => A.prepare(c, await auth(req), req.body as any));
+
+  app.post("/v1/actions/execute", {
+    schema: {
+      tags: ["actions"], security: sec, summary: "Step 2: submit the SHRINCS signature",
+      description: "Verified off-chain, then relayed. Stateful signatures reserve (burn) a leaf on chain, which needs the guardian: the response is `needs_guardian` with `tx` to sign with the Privy wallet and submit via /v1/tx/{id}/submit. Stateless: `done`.",
+      body: strict({ id: str(), signature: str("SHRINCS signature, base64") }, ["id", "signature"]),
+      response: { 200: obj({ status: str("needs_guardian | done"), tx: TxToSign, signature: str("final transaction (done)") }), ...errors },
+    },
+  }, async (req) => A.execute(c, await auth(req), req.body as any));
+
+  app.post("/v1/sessions/revoke-guardian", {
+    schema: {
+      tags: ["actions"], security: sec, summary: "Revoke a session key with the Privy wallet (no SHRINCS needed)",
+      body: strict({ vault: b58(), key: b58("session public key") }, ["vault", "key"]), response: { 200: obj({ tx: TxToSign }), ...errors },
+    },
+  }, async (req) => A.revokeByGuardian(c, await auth(req), req.body as any));
+
+  app.post("/v1/tx/:id/submit", {
+    schema: {
+      tags: ["actions", "trading"], security: sec, summary: "Submit signatures for a prepared transaction",
+      description: "Send either `signatures` ({ signerPubkey: base58 ed25519 signature over the message }) or `signedTx` (base64 VersionedTransaction with the same message). The relayer co-signs and sends. For an action_open tx this also uploads the SHRINCS signature and runs the action.",
+      params: strict({ id: str() }, ["id"]),
+      body: strict({ signatures: obj({}), signedTx: str() }),
+      response: { 200: obj({ signature: str("final transaction signature") }), ...errors },
+    },
+  }, async (req) => A.submitParked(c, await auth(req), (req.params as any).id, req.body as any));
+
+  // ---------------- trading ----------------
+  app.post("/v1/swap/quote", {
+    schema: {
+      tags: ["trading"], security: sec, summary: "Quote and build a session-key swap",
+      description: "Checks the key's rules (clear `rule_violation` errors), gets a route, builds the tx with the relayer as fee payer. Sign `tx.message` with the session key and submit within `expiresInSec`.",
+      body: strict({ vault: b58(), sessionKey: b58(), mint: b58("token to buy/sell against SOL"), side: str("", { enum: ["buy", "sell"] }), amount: u64s("buy: lamports in; sell: raw token units in"), slippageBps: int() }, ["vault", "sessionKey", "mint", "side", "amount", "slippageBps"]),
+      response: {
+        200: obj({
+          tx: TxToSign,
+          quote: obj({ side: str(), mint: str(), inAmount: str(), outAmount: str(), minOut: str(), priceImpactPct: num(), route: arr(str()), feeBps: int(), platformFeeLamports: str(), expiresInSec: int() }),
+        }),
+        ...errors,
+      },
+    },
+  }, async (req) => W.quote(c, await auth(req), req.body as any));
+
+  // ---------------- $ENSHRINC ----------------
+  app.post("/v1/token/buy", {
+    schema: {
+      tags: ["token"], security: sec, summary: "Build a SOL -> $ENSHRINC swap for the Privy wallet",
+      description: "Only when the CA is set. Returns an unsigned transaction paid and signed by the user's Privy wallet; send it from the wallet, then call GET /v1/me?fresh=1 to refresh the tier.",
+      body: strict({ lamports: u64s(), slippageBps: int() }, ["lamports"]),
+      response: { 200: obj({ transaction: str("base64 VersionedTransaction"), outAmount: str(), priceImpactPct: num() }), ...errors },
+    },
+  }, async (req) => {
+    const u = await auth(req);
+    const s = await c.settings.get();
+    if (!s.token.ca) throw new ApiError(404, "not_found", "Token is not live yet");
+    if (!u.wallet) throw bad("No Privy Solana wallet");
+    const b = req.body as { lamports: string; slippageBps?: number };
+    const qs = new URLSearchParams({ inputMint: WSOL_MINT.toBase58(), outputMint: s.token.ca, amount: b.lamports, slippageBps: String(b.slippageBps ?? 100) });
+    const headers: Record<string, string> = { "content-type": "application/json", ...(c.env.jupiterKey ? { "x-api-key": c.env.jupiterKey } : {}) };
+    const q: any = await (await fetch(`${c.env.jupiterBase}/swap/v1/quote?${qs}`, { headers, signal: AbortSignal.timeout(8000) })).json();
+    if (!q.outAmount) throw new ApiError(502, "no_route", "No route to $ENSHRINC right now");
+    const sw: any = await (await fetch(`${c.env.jupiterBase}/swap/v1/swap`, {
+      method: "POST", headers, signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({ quoteResponse: q, userPublicKey: u.wallet, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true, prioritizationFeeLamports: "auto" }),
+    })).json();
+    if (!sw.swapTransaction) throw new ApiError(502, "no_route", "Could not build the swap");
+    return { transaction: sw.swapTransaction, outAmount: q.outAmount, priceImpactPct: Math.abs(Number(q.priceImpactPct ?? 0)) * 100 };
+  });
+
+  // ---------------- hooks ----------------
+  app.post("/v1/hooks/helius", { schema: { tags: ["hooks"], summary: "Helius webhook: re-index touched vaults", hide: true } }, async (req, reply) => {
+    const secret = c.env.heliusWebhookSecret;
+    const got = String(req.headers.authorization ?? "");
+    if (!secret || got.length !== secret.length || !timingSafeEqual(Buffer.from(got), Buffer.from(secret))) return reply.status(401).send({ error: "unauthorized", message: "bad secret" });
+    const txs = Array.isArray(req.body) ? (req.body as any[]) : [];
+    const addrs = new Set<string>();
+    for (const t of txs.slice(0, 100)) for (const a of t?.accountData ?? []) if (typeof a?.account === "string") addrs.add(a.account);
+    if (addrs.size) {
+      const { rows } = await c.db.query("SELECT address FROM vaults WHERE address = ANY($1) UNION SELECT vault FROM token_accounts WHERE address = ANY($1)", [[...addrs]]);
+      for (const r of rows) c.poke(r.address ?? r.vault);
+    }
+    return { ok: true };
+  });
+
+  return app;
+}

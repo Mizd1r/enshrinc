@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# All phase-0 checks: BIP vectors (Rust + WASM), program tests on Mollusk (CU table, attacks), localnet E2E.
+# All checks: BIP vectors (Rust + WASM), program tests on Mollusk (CU table, attacks), localnet E2E.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH=$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH
@@ -16,3 +16,6 @@ echo "== 4. program build (sbf v3, Pinocchio) + mock router + Mollusk tests"
 (cd tests/mock_router && cargo build-sbf --arch v3 2>&1 | grep -E "^error|Error:" || true)
 echo "so_bytes=$(stat -c%s programs/enshrinc/target/deploy/enshrinc.so)"
 cargo test --release --offline -p wallet-tests --test program -- --nocapture --test-threads=1 2>&1 | grep -E "^test |CU|bytes|rejected|test result"
+echo "== 5. API: typecheck + unit tests"
+(cd apps/api && npx tsc -p . && node --test test/unit.test.ts 2>&1 | grep -E "^(✔|✖)|^ℹ (pass|fail)")
+echo "== 6. API on localnet (Postgres + validator + relayer flows): bash scripts/api-localnet.sh"

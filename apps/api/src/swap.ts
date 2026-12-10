@@ -1,0 +1,121 @@
+// Session-key trading. The browser holds the session key (0 SOL); we build the whole
+// transaction (relayer pays, quote from the router), the session key signs those exact
+// bytes, we co-sign and send. Rules are checked here for clear messages and again on chain.
+import { PublicKey } from "@solana/web3.js";
+import type { Ctx } from "./ctx.ts";
+import type { User } from "./auth.ts";
+import { ApiError, bad, limited, notFound, paused, ruleViolation } from "./errors.ts";
+import { ownedVault } from "./vaults.ts";
+import { userTier } from "./tiers.ts";
+import { compile, feeEstimate, type PendingTx } from "./chain.ts";
+import { minOutFor } from "./router.ts";
+import { logError } from "./db.ts";
+import {
+  ata, createAtaIdempotent, decodeSession, dailyLeft, MODE, ROUTE, SIDE, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, WSOL_MINT, VAULT,
+} from "../../../packages/enshrinc-sdk/src/index.ts";
+
+const day = () => Math.floor(Date.now() / 86_400_000);
+const routeEnabled = (s: { jupiter: boolean; pumpfun: boolean; pumpswap: boolean }, r: number) =>
+  (r === ROUTE.JUPITER && s.jupiter) || (r === ROUTE.PUMP_FUN && s.pumpfun) || (r === ROUTE.PUMP_SWAP && s.pumpswap);
+
+export interface QuoteBody { vault: string; sessionKey: string; mint: string; side: "buy" | "sell"; amount: string; slippageBps: number }
+
+export async function quote(c: Ctx, u: User, b: QuoteBody) {
+  const s = await c.settings.get();
+  if (s.pause.trading) throw paused("Trading is paused. Withdrawals keep working.");
+  await ownedVault(c, u, b.vault);
+  const P = c.chain.program;
+  let vault: PublicKey, key: PublicKey, mint: PublicKey, amountIn: bigint;
+  try { vault = new PublicKey(b.vault); key = new PublicKey(b.sessionKey); mint = new PublicKey(b.mint); amountIn = BigInt(b.amount); } catch { throw bad("Bad address or amount"); }
+  if (amountIn <= 0n) throw bad("Amount must be > 0");
+  if (mint.equals(WSOL_MINT)) throw bad("Pick a token other than SOL");
+  if (!Number.isInteger(b.slippageBps) || b.slippageBps < 1 || b.slippageBps > 5000) throw bad("slippageBps must be 1..5000");
+
+  // --- the key's rules (same checks as the program, with readable reasons) ---
+  const [sessInfo, mintInfo, vaultInfo] = await c.chain.conn.getMultipleAccountsInfo([P.sessionPda(vault, key), mint, vault], "confirmed");
+  if (!sessInfo) throw notFound("Session key not found (revoked?)");
+  const sess = decodeSession(sessInfo.data);
+  const r = sess.rules;
+  const now = Math.floor(Date.now() / 1000);
+  if (Number(r.expiresAt) <= now) throw ruleViolation("expired", "This session key has expired");
+  if (!mintInfo || !(mintInfo.owner.equals(TOKEN_PROGRAM) || mintInfo.owner.equals(TOKEN_2022_PROGRAM))) throw bad("Unknown token mint");
+  if (r.mode === MODE.ALLOWLIST && !r.mints.some((m) => m.equals(mint))) throw ruleViolation("token_not_allowed", "This token is not in the key's allowed list");
+  if (b.slippageBps > r.maxSlippageBps) throw ruleViolation("slippage", `Slippage above the key's maximum (${r.maxSlippageBps / 100}%)`, { max: r.maxSlippageBps });
+  const side = b.side === "buy" ? SIDE.BUY : b.side === "sell" ? SIDE.SELL : -1;
+  if (side < 0) throw bad("side must be buy or sell");
+  if (side === SIDE.BUY) {
+    if (amountIn > r.perTradeLamports) throw ruleViolation("per_trade_limit", `Over the per-trade limit (${Number(r.perTradeLamports) / 1e9} SOL)`, { max: r.perTradeLamports.toString() });
+    const left = dailyLeft(sess, now);
+    if (amountIn > left) throw ruleViolation("daily_limit", `Over today's limit (${Number(left) / 1e9} SOL left)`, { left: left.toString() });
+    const rent = await c.chain.conn.getMinimumBalanceForRentExemption(VAULT.LEN);
+    if (!vaultInfo || BigInt(vaultInfo.lamports - rent) < amountIn) throw bad("Not enough SOL in the wallet");
+  }
+
+  // --- route ---
+  const route = ROUTE.JUPITER; // direct pump.fun / PumpSwap routes land separately
+  if (!(r.routes & route)) throw ruleViolation("route_not_allowed", "The key does not allow this route");
+  if (!routeEnabled(s.routes, route)) throw paused("This swap route is disabled right now");
+  const tokenProgram = mintInfo.owner;
+  const vaultToken = ata(vault, mint, tokenProgram);
+  if (side === SIDE.SELL) {
+    const bal = await c.chain.conn.getTokenAccountBalance(vaultToken).catch(() => null);
+    if (!bal || BigInt(bal.value.amount) < amountIn) throw bad("Not enough tokens in the wallet");
+  }
+  const [wsol] = P.wsolPda(vault);
+  let rt;
+  try {
+    rt = await c.router.build({ vault, wsolPda: wsol, vaultToken, mint, tokenProgram, side: b.side, amountIn, slippageBps: b.slippageBps });
+  } catch (e) {
+    await logError(c.db, "swap_route", e);
+    throw new ApiError(502, "no_route", `No route for this trade: ${String((e as Error).message).slice(0, 160)}`);
+  }
+  if (rt.priceImpactPct > s.swap.maxPriceImpactPct) throw ruleViolation("price_impact", `Price impact ${rt.priceImpactPct.toFixed(1)}% is too high`, { impactPct: rt.priceImpactPct });
+  const minOut = minOutFor(rt.quoteOut, b.slippageBps);
+  if (minOut <= 0n) throw bad("Trade too small");
+
+  const t = await userTier(c, u);
+  const ix = P.sessionSwap({
+    sessionKey: key, relayer: c.chain.relayer.publicKey, treasury: await treasury(c), vault, vaultToken, mint, side, route,
+    feeBps: t.tier.feeBps, amountIn, minOut, quoteOut: rt.quoteOut, routeKeys: rt.routeKeys, routeData: rt.routeData,
+  });
+  const ataIx = createAtaIdempotent(c.chain.relayer.publicKey, vault, mint, tokenProgram);
+  const m = await compile(c.chain, [ataIx, ix], { cu: rt.cu, priority: s.relayer.priorityMicroLamports, luts: rt.luts });
+  const bytes = m.serialize();
+  if (bytes.length + 1 + 64 * m.header.numRequiredSignatures > 1232) throw new ApiError(502, "no_route", "Route too large for one transaction; try a smaller amount");
+  const hasAta = await c.chain.conn.getAccountInfo(vaultToken);
+  const est = feeEstimate(m, rt.cu, s.relayer.priorityMicroLamports) + (hasAta ? 0 : 2_039_280);
+  const ptx = await c.relay.park({
+    kind: "swap", userId: u.id, vault: b.vault, message: Buffer.from(bytes).toString("base64"), signers: [key.toBase58()], estimateLamports: est,
+    meta: { sessionKey: key.toBase58(), mint: b.mint, side: b.side, amountIn: b.amount, quoteOut: rt.quoteOut.toString() },
+  });
+  const feeBase = side === SIDE.BUY ? amountIn : rt.quoteOut;
+  return {
+    tx: { id: ptx.id, message: ptx.message, signers: ptx.signers },
+    quote: {
+      side: b.side, mint: b.mint, inAmount: amountIn.toString(), outAmount: rt.quoteOut.toString(), minOut: minOut.toString(),
+      priceImpactPct: rt.priceImpactPct, route: rt.labels, feeBps: t.tier.feeBps, platformFeeLamports: ((feeBase * BigInt(t.tier.feeBps)) / 10_000n).toString(),
+      expiresInSec: s.swap.maxQuoteAgeSec,
+    },
+  };
+}
+
+let treasuryCache: { at: number; v: PublicKey } | null = null;
+async function treasury(c: Ctx) {
+  if (treasuryCache && Date.now() - treasuryCache.at < 60_000) return treasuryCache.v;
+  const info = await c.chain.conn.getAccountInfo(c.chain.program.configPda());
+  if (!info) throw new ApiError(503, "not_configured", "Program config is not initialised");
+  const { decodeConfig } = await import("../../../packages/enshrinc-sdk/src/index.ts");
+  treasuryCache = { at: Date.now(), v: decodeConfig(info.data).treasury };
+  return treasuryCache.v;
+}
+
+/** Re-checked at submit: pause, quote age, per-key and per-account limits. */
+export async function checkSwapSubmit(c: Ctx, u: User, p: PendingTx) {
+  const s = await c.settings.get();
+  if (s.pause.trading) throw paused("Trading is paused. Withdrawals keep working.");
+  if (Date.now() - p.createdAt > s.swap.maxQuoteAgeSec * 1000) throw new ApiError(409, "quote_expired", "The quote expired; get a new one");
+  const k = await c.kv.incrBy(`stx:${p.meta.sessionKey}:${day()}`, 1, 86400);
+  if (k > s.relayer.perSessionDailyTx) throw limited("Daily trade count reached for this session key");
+  const n = await c.kv.incrBy(`utx:${u.id}:${day()}`, 1, 86400);
+  if (n > s.relayer.perUserDailyTx) throw limited("Daily transaction limit reached for this account");
+}
