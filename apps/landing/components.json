@@ -1,0 +1,13 @@
+{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "new-york",
+  "rsc": false,
+  "tsx": true,
+  "tailwind": { "config": "", "css": "src/index.css", "baseColor": "neutral", "cssVariables": true, "prefix": "" },
+  "aliases": { "components": "@/components", "utils": "@/lib/utils", "ui": "@/components/ui", "lib": "@/lib", "hooks": "@/hooks" },
+  "iconLibrary": "lucide",
+  "registries": {
+    "@tailark": { "url": "https://tailark.com/r/{name}.json", "headers": { "x-api-key": "${TAILARK_API_KEY}" } },
+    "@tailark-oss": "https://oss.tailark.com/r/{name}.json"
+  }
+}

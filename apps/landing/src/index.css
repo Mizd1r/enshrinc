@@ -1,0 +1,136 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@font-face { font-family: "Syne"; src: url("/fonts/syne-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Syne"; src: url("/fonts/syne-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Syne"; src: url("/fonts/syne-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+@source "./";
+
+/* Wyper design code + Enshrinc brand.
+   Wyper: #FDFDFD page, #0A0A0A ink, hairlines rgba(10,10,10,.09), 6px buttons, Geist.
+   Enshrinc: accent #7C42FA, violet #5E25E4, lavender #AC7FFB, Syne for display. */
+:root {
+  --background: #fdfdfd;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --muted: #f5f5f5;
+  --muted-foreground: #737373;
+  --soft-foreground: #525252;
+  --border: #ebebeb;
+  --line: rgba(10, 10, 10, 0.09);
+  --primary: #7c42fa;
+  --primary-foreground: #ffffff;
+  --accent: #f3edff;
+  --accent-foreground: #5e25e4;
+  --ring: #7c42fa;
+  --illustration: #ffffff;
+  --border-illustration: rgba(10, 10, 10, 0.11);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-soft: var(--soft-foreground);
+  --color-border: var(--border);
+  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-ring: var(--ring);
+  --color-illustration: var(--illustration);
+  --color-border-illustration: var(--border-illustration);
+  --color-violet: #5e25e4;
+  --color-brand: #7c42fa;
+  --color-lavender: #ac7ffb;
+  --color-glow: #f2e8fc;
+  --color-ink: #0a0a0a;
+  --color-night: #000004;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --font-display: "Syne", "Geist Variable", sans-serif;
+}
+
+@layer base {
+  * { border-color: var(--border); }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection { background: #e0d1ff; }
+}
+
+@layer components {
+  /* dotted gutter pattern outside the frame (Wyper) */
+  .dots {
+    background-image: radial-gradient(rgba(10, 10, 10, 0.13) 0.9px, transparent 1px);
+    background-size: 8px 8px;
+  }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    height: 42px; padding: 0 18px; border-radius: 6px;
+    font-size: 14px; line-height: 21px; white-space: nowrap;
+    transition: transform .2s ease, filter .2s ease, box-shadow .2s ease;
+  }
+  .btn:active { transform: translateY(1px) scale(.99); }
+  .btn-sm { height: 36px; padding: 0 16px; }
+  .btn-primary {
+    color: #fff;
+    background-image: linear-gradient(#9563ff 0%, #7c42fa 100%);
+    box-shadow: #6a33e6 0 0 0 2px, rgba(255,255,255,.16) 0 1px 20px 0 inset, rgba(255,255,255,.28) 0 1.2px .4px 0 inset;
+  }
+  .btn-primary:hover { filter: brightness(1.06); }
+  .btn-light {
+    color: #0a0a0a; background: #fff;
+    box-shadow: #e5e5e5 0 0 0 1.2px, rgba(0,0,0,.2) 0 .36px .36px -1.4px, rgba(0,0,0,.17) 0 1.37px 1.37px -2.8px, rgba(0,0,0,.04) 0 6px 6px -4.25px;
+  }
+  .btn-light:hover { background: #fafafa; }
+  .btn-dark {
+    color: #fff;
+    background-image: linear-gradient(#2a2a2a 0%, #0a0a0a 100%);
+    box-shadow: #000 0 0 0 1.5px, rgba(255,255,255,.16) 0 1px 20px 0 inset, rgba(255,255,255,.22) 0 1.2px .4px 0 inset;
+  }
+  .btn-dark:hover { filter: brightness(1.25); }
+  .eyebrow { font-size: 12px; line-height: 18px; letter-spacing: .1px; text-transform: uppercase; color: #0a0a0a; }
+  .h-display { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
+}
+
+/* isometric illustration motion: small, calm, transform/opacity only */
+@keyframes iso-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-6px) } }
+@keyframes iso-blink { 0%,100% { opacity: 1 } 50% { opacity: .45 } }
+@keyframes iso-drop { 0% { transform: translateY(-30px); opacity: 0 } 15% { opacity: 1 } 55% { transform: translateY(46px); opacity: 1 } 70%,100% { transform: translateY(52px); opacity: 0 } }
+@keyframes iso-scan { 0% { transform: translate(0,0) } 50% { transform: translate(173px,100px) } 100% { transform: translate(0,0) } }
+@keyframes iso-layer { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
+.iso-float { animation: iso-float 4s ease-in-out infinite; }
+.iso-blink { animation: iso-blink 2.2s ease-in-out infinite; }
+.iso-drop { animation: iso-drop 2.8s cubic-bezier(.5,0,.6,1) infinite; }
+.iso-scan { animation: iso-scan 6s ease-in-out infinite; }
+.iso-layer { animation: iso-layer 3.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .iso-float, .iso-blink, .iso-drop, .iso-scan, .iso-layer { animation: none; }
+}
+
+/* CTA: soft glass stripes drifting sideways (Wyper "See in action" block) */
+.cta-stripes {
+  background-image: repeating-linear-gradient(100deg, rgba(255,255,255,0) 0px, rgba(255,255,255,0) 34px, rgba(255,255,255,.16) 52px, rgba(255,255,255,.04) 70px, rgba(255,255,255,0) 86px);
+  background-size: 172px 100%;
+  filter: blur(3px);
+  mask-image: linear-gradient(180deg, transparent 8%, #000 35%, #000 70%, transparent 95%);
+  animation: cta-drift 14s linear infinite;
+}
+@keyframes cta-drift { to { background-position: 172px 0; } }
+@keyframes breathing { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+.animate-breathing { animation: breathing 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .cta-stripes, .animate-breathing { animation: none; } }
