@@ -17,6 +17,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follo
 - Tests: mock venues in Mollusk (price rule, route checks), the real pump.fun / PumpSwap programs on a
   mainnet fork in Mollusk (`tests/fork`, `--test fork`), and an API end-to-end run on a cloned validator
   (`scripts/pump-fork.sh`).
+- **Platform**: API (`apps/api`: relayer, SHRINCS courier, session swaps, indexer, tiers, OpenAPI),
+  web app (`apps/web`), admin panel with monitoring and alerts (`apps/admin`).
+- **Mainnet**: program `HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT` deployed, verified build (OtterSec).
+- **Docs**: user guide for GitBook (`docs/user`, `.gitbook.yaml`), `docs/DEPLOY.md` (deployment, environment
+  variables), `docs/ARCHITECTURE.md`.
 
 ## [0.1.0] — 2026-12-10
 

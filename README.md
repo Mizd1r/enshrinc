@@ -6,8 +6,8 @@
   <a href="https://github.com/Mizd1r/enshrinc/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Mizd1r/enshrinc/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-7c5cff.svg"></a>
   <a href="https://explorer.solana.com/address/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT"><img alt="Solana program" src="https://img.shields.io/badge/solana-HQgo…YHGT-9945FF?logo=solana&logoColor=white"></a>
-  <a href="#program-address-and-verified-build"><img alt="Verified build" src="https://img.shields.io/badge/verified%20build-pending%20mainnet-lightgrey"></a>
-  <img alt="Program size" src="https://img.shields.io/badge/.so-62.8%20KB-7c5cff">
+  <a href="https://verify.osec.io/status/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT"><img alt="Verified build" src="https://img.shields.io/badge/verified%20build-OtterSec%20%E2%9C%93-2ea44f"></a>
+  <img alt="Program size" src="https://img.shields.io/badge/.so-68%20KB-7c5cff">
   <img alt="Pinocchio" src="https://img.shields.io/badge/built%20with-Pinocchio-black">
   <a href="https://app.enshrinc.com"><img alt="App" src="https://img.shields.io/badge/app-app.enshrinc.com-111?logo=googlechrome&logoColor=white"></a>
 </p>
@@ -21,15 +21,15 @@
   <a href="https://app.enshrinc.com">App</a> ·
   <a href="#how-shrincs-works">How it works</a> ·
   <a href="#security-model">Security model</a> ·
+  <a href="docs/user/README.md">User guide</a> ·
+  <a href="docs/api/README.md">API</a> ·
+  <a href="docs/DEPLOY.md">Deploy</a> ·
   <a href="#build-and-test">Build</a> ·
   <a href="#roadmap">Roadmap</a> ·
   <a href="SECURITY.md">Report a vulnerability</a>
 </p>
 
 ---
-
-> [!WARNING]
-> **Experimental software.** SHRINCS is a BIP *draft* (v0.2.0) and may still change. The program is not audited yet. Do not store funds you cannot afford to lose.
 
 ## Contents
 
@@ -52,7 +52,7 @@ Enshrinc is a **vault program on Solana** whose funds move only when a **SHRINCS
 - 🔐 **Your key, your browser.** A 24-word phrase derives the SHRINCS key locally (WASM). It never touches a server.
 - ⚛️ **Quantum-safe withdrawals.** `withdraw_sol` / `withdraw_spl` require a SHRINCS signature. No ed25519 key, admin or relayer can move vault funds.
 - ⚡ **Fast trading with session keys.** A SHRINCS signature can authorise an ed25519 *session key* with hard on-chain limits (tokens, routes, per-trade and daily caps, slippage, expiry) to swap through Jupiter, pump.fun or PumpSwap.
-- 🪶 **Small and cheap.** Written in [Pinocchio](https://github.com/anza-xyz/pinocchio), no Anchor, no alloc: the program is **62.8 KB**, a stateful SHRINCS withdrawal costs **~57k CU**.
+- 🪶 **Small and cheap.** Written in [Pinocchio](https://github.com/anza-xyz/pinocchio), no Anchor, no alloc: the program is **68 KB** (deploy ≈ 0.18 SOL), a stateful SHRINCS withdrawal costs **~57k CU**.
 
 ## Why quantum-safe
 
@@ -101,6 +101,10 @@ The verifier (`crates/shrincs-verify`) is `no_std`, has no allocator on the veri
 2. The signature is uploaded into a **SigBuffer PDA** (`["sigbuf", vault, authority]`) — one chunk for stateful, several for stateless.
 3. The **Enshrinc program** checks `sha256(message)`, verifies the signature, enforces the nonce and the leaf counter, then moves funds out of the **Vault PDA**.
 4. For trading, a **session key** executes `session_swap` within its signed rules. The **relayer** co-signs and pays fees, but can never move vault funds on its own.
+
+Off chain, one API process ([`apps/api`](apps/api)) is the relayer, the SHRINCS courier, the swap router, the indexer and the
+admin backend; the web app ([`apps/web`](apps/web)) is a thin client over its [documented API](docs/api/README.md) and checks
+every server-built transaction before a key signs it. Full picture and trust table: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Security model
 
@@ -155,6 +159,10 @@ Found a problem? See [SECURITY.md](SECURITY.md).
 
 ```text
 enshrinc/
+├── apps/
+│   ├── api/                  API: relayer, SHRINCS courier, swaps, indexer, tiers, monitoring, admin API (Fastify)
+│   ├── web/                  Web app at app.enshrinc.com (Vite + React): wallet, session keys, terminal
+│   └── admin/                Admin panel (Vite + React), served by the API under a secret path
 ├── programs/enshrinc/        Solana program (Pinocchio, no_std): vaults, SigBuffer, withdrawals, session keys, swaps
 ├── crates/
 │   ├── shrincs-verify/       no_std SHRINCS (BIP draft v0.2.0): verify (sol_sha256 on-chain) + keygen/sign feature
@@ -167,11 +175,9 @@ enshrinc/
 │   ├── mock_router/          Test router loaded at the Jupiter / pump.fun / PumpSwap ids
 │   └── fork/                 Mainnet fork fixtures for the real pump.fun / PumpSwap programs
 ├── vectors/                  BIP test vectors (fingerprints match the BIP repo)
-├── scripts/                  test-all.sh, localnet-e2e.sh, e2e.ts
-└── docs/                     Spec notes, phase-0 results, GitHub artwork
+├── scripts/                  test runners, localnet / fork e2e, init-config.ts
+└── docs/                     User guide (GitBook), API, deploy, architecture, spec notes
 ```
-
-The web app (`app.enshrinc.com`) and backend land here as they stabilise; see the [Roadmap](#roadmap).
 
 ## Build and test
 
@@ -202,7 +208,16 @@ bash scripts/test-all.sh
 
 # Live flow on solana-test-validator (deploy + WASM-signed withdrawals)
 bash scripts/localnet-e2e.sh
+
+# API, web app and admin panel
+npm ci
+npm test -w @enshrinc/api                     # unit tests
+bash scripts/api-localnet.sh                  # every API flow over HTTP on a local validator
+bash scripts/web-localnet.sh --e2e            # web app in a real browser, desktop + phone
+bash scripts/web-localnet.sh --admin-e2e      # admin panel in a real browser
 ```
+
+Running your own instance (env variables, server, nginx, rollback): [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 CI runs the same steps on every push (fork tests skip without fixtures) and fails if `enshrinc.so` grows beyond **200 KB** (deploy-cost budget).
 
@@ -212,6 +227,8 @@ CI runs the same steps on every push (fork tests skip without fixtures) and fail
 |---|---|---|
 | Mainnet-beta | [`HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT`](https://explorer.solana.com/address/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT) | Deployed, [verified build ✅](https://verify.osec.io/status/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT) |
 | Localnet | same ID | Tested end-to-end ([log](docs/e2e-127_0_0_1.json)) |
+
+App: [app.enshrinc.com](https://app.enshrinc.com) · API: `https://api.enshrinc.com` ([Swagger UI](https://api.enshrinc.com/docs), [OpenAPI](https://api.enshrinc.com/v1/openapi.json)).
 
 The on-chain program is a reproducible build of this repository (commit `ad8ddd2`), checked by OtterSec with [`solana-verify`](https://github.com/Ellipsis-Labs/solana-verifiable-build). Executable hash `fa64ca0404d1ea231e199894161e2bd3ec7dce8fc51be5cd6c77a96914ed65c1`. To reproduce:
 
@@ -225,17 +242,22 @@ solana-verify get-program-hash -u https://api.mainnet-beta.solana.com HQgoVyoAXh
 ## Roadmap
 
 - [x] **Phase 0** — SHRINCS verifier in `no_std` Rust; all BIP vectors (Rust + WASM); on-chain verification in one transaction
-- [x] Vault program on Pinocchio: SigBuffer, on-chain leaf counter, nonce, SOL/SPL withdrawals (62.8 KB)
+- [x] Vault program on Pinocchio: SigBuffer, on-chain leaf counter, nonce, SOL/SPL withdrawals
 - [x] Session keys with on-chain limits; `session_swap` via Jupiter with before/after balance checks
 - [x] TypeScript SDK + live localnet end-to-end
 - [x] Direct pump.fun / PumpSwap routes with on-chain reserve price check
-- [ ] Web app at [app.enshrinc.com](https://app.enshrinc.com) (key in the browser, guardian login)
-- [ ] Relayer, indexer, admin and monitoring
+- [x] Relayer, SHRINCS courier, indexer, tiers ([API](docs/api/README.md))
+- [x] Web app at [app.enshrinc.com](https://app.enshrinc.com): key in the browser, guardian login, session keys, terminal
+- [x] Admin panel, monitoring and alerts
 - [x] Mainnet deployment + verified build
 - [ ] External audit
 
 ## Docs
 
+- [`docs/user`](docs/user/README.md) — **user guide** (GitBook): create a wallet, deposit, withdraw, session keys, trading, tiers, security, FAQ
+- [`docs/api/README.md`](docs/api/README.md) — internal API guide; spec [`openapi.json`](docs/api/openapi.json), live [Swagger UI](https://api.enshrinc.com/docs)
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, accounts, API modules, trust table
+- [`docs/DEPLOY.md`](docs/DEPLOY.md) — deployment, environment variables, `init_config`, nginx, operations
 - [`docs/shrincs-notes.md`](docs/shrincs-notes.md) — SHRINCS spec version, parameters, signature sizes, key derivation
 - [`docs/SPIKE-0.md`](docs/SPIKE-0.md) — phase-0 results: CU, sizes, deployment cost, protocol notes
 - [`SECURITY.md`](SECURITY.md) — reporting vulnerabilities, scope

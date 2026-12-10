@@ -1,0 +1,6 @@
+# GitBook Git Sync: the user documentation lives in docs/user.
+root: ./docs/user/
+
+structure:
+  readme: README.md
+  summary: SUMMARY.md

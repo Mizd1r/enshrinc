@@ -32,3 +32,6 @@ apps/web/dist-localnet/
 apps/admin/dist/
 motion/
 tests/fork/fixtures/
+
+# admin guide for the operator (internal)
+docs/ADMIN.ru.md
