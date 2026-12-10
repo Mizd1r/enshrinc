@@ -13,6 +13,8 @@ import { memoryKV } from "../src/kv.ts";
 import { makeChain, Relay } from "../src/chain.ts";
 import { SettingsStore, DEFAULTS } from "../src/settings.ts";
 import { Auth } from "../src/auth.ts";
+import { AdminAuth, hashPassword } from "../src/adminauth.ts";
+import { Monitor } from "../src/monitor.ts";
 import { Indexer } from "../src/indexer.ts";
 import { buildApp } from "../src/server.ts";
 import type { Ctx } from "../src/ctx.ts";
@@ -73,12 +75,13 @@ const market: Market = {
 };
 
 // ---- API in-process ----
-const env = loadEnv({ rpcUrl: rpc, programId: pid, devAuth: true, relayerSecret: relayer.secretKey, production: false });
+const ADMIN_PATH = "ctl-localnet-test-0001", ADMIN_PW = "correct horse battery staple";
+const env = loadEnv({ rpcUrl: rpc, programId: pid, devAuth: true, relayerSecret: relayer.secretKey, production: false, adminPath: ADMIN_PATH, adminPasswordHash: await hashPassword(ADMIN_PW), adminSecret: null });
 const db = await connectDb(env.databaseUrl);
 const kv = memoryKV();
 const chain = makeChain(rpc, relayer.secretKey, pid);
 const shr = await loadShrincs(readFileSync(env.wasmPath));
-const c: Ctx = { env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router: mockRouter, auth: new Auth(db, env, null), shrincs: shr, poke: () => {} };
+const c: Ctx = { env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router: mockRouter, auth: new Auth(db, env, null), shrincs: shr, admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {} };
 const indexer = new Indexer(c);
 const app = await buildApp(c);
 const H = { authorization: `Dev alice:${guardian.publicKey.toBase58()}` };
@@ -241,6 +244,115 @@ ok("CA set: price on, beta off", cfg2.body.beta === false && cfg2.body.token.pri
 const me = await call("GET", "/v1/me?fresh=1");
 ok("CA set: $300 of token -> Holder tier", me.body.tier?.tier?.id === "holder" && Math.round(me.body.tier.holdings.usd) === 300, JSON.stringify(me.body.tier?.holdings));
 await c.settings.set("token", { ca: null, symbol: "ENSHRINC" });
+
+// ---- admin panel ----
+{
+  const A = `/${ADMIN_PATH}/api`;
+  let cookie = "";
+  const adm = async (method: "GET" | "POST", url: string, body?: unknown, ip = "10.0.0.1", extra: Record<string, string> = {}) => {
+    const r = await app.inject({ method, url: A + url, remoteAddress: ip, headers: { "x-enshrinc-admin": "1", ...(cookie ? { cookie } : {}), ...extra }, ...(body !== undefined ? { payload: body as any } : {}) });
+    const sc = r.headers["set-cookie"];
+    if (sc) cookie = String(Array.isArray(sc) ? sc[0] : sc).split(";")[0];
+    return { status: r.statusCode, body: r.json() as any, headers: r.headers };
+  };
+  ok("admin: not in the public OpenAPI", !JSON.stringify((await app.inject({ method: "GET", url: "/v1/openapi.json" })).json()).includes(ADMIN_PATH));
+  ok("admin: wrong prefix = 404", (await app.inject({ method: "GET", url: "/admin/api/session" })).statusCode === 404);
+  ok("admin: no session = 401", (await adm("GET", "/overview")).status === 401);
+  ok("admin: POST without the admin header refused (CSRF)", (await app.inject({ method: "POST", url: `${A}/login`, payload: { password: ADMIN_PW } })).statusCode === 403);
+  for (let i = 1; i <= 4; i++) ok(`admin: wrong password #${i} -> 401`, (await adm("POST", "/login", { password: "nope" + i }, "10.0.0.66")).status === 401);
+  const fifth = await adm("POST", "/login", { password: "nope5" }, "10.0.0.66");
+  ok("admin: 5th wrong password locks the IP", fifth.status === 429 && fifth.body.error === "locked", fifth.body.message);
+  ok("admin: locked IP refused even with the right password", (await adm("POST", "/login", { password: ADMIN_PW }, "10.0.0.66")).status === 429);
+  const { rows: lk } = await db.query("SELECT key FROM alerts WHERE key LIKE 'lockout%' AND resolved_at IS NULL");
+  ok("admin: lockout raises an alert", lk.length === 1, lk[0]?.key);
+  const li = await adm("POST", "/login", { password: ADMIN_PW });
+  ok("admin: login from another IP works, HttpOnly SameSite=Strict cookie", li.status === 200 && /HttpOnly/.test(String(li.headers["set-cookie"])) && /SameSite=Strict/.test(String(li.headers["set-cookie"])) && cookie.startsWith("ens_adm="));
+  const preview = li.body.preview as string;
+  const ov = await adm("GET", "/overview");
+  ok("admin: overview with on-chain config, relayer balance, server holds admin key", ov.status === 200 && ov.body.chain.onchain.serverHoldsAdminKey === true && ov.body.chain.relayer.balanceLamports > 0 && ov.body.chain.relayer.matchesOnchain === true, JSON.stringify(ov.body.chain.onchain));
+
+  // hidden updates: off -> invisible, admin -> preview only, on -> everyone
+  const cfgFeat = async (h: Record<string, string> = {}) => (await app.inject({ method: "GET", url: "/v1/config", headers: h })).json() as any;
+  ok("hidden update off: not in config", !("lend" in (await cfgFeat()).features) && !("lend" in (await cfgFeat({ "x-enshrinc-preview": preview })).features));
+  ok("admin: set lend = admin only", (await adm("POST", "/settings/features", { value: { lend: "admin" } })).status === 200);
+  const pub = await cfgFeat(), pre = await cfgFeat({ "x-enshrinc-preview": preview });
+  ok("admin-only: public cannot see it, admin preview can", !("lend" in pub.features) && pub.preview === false && pre.features.lend === true && pre.preview === true && "lend" in pre.tiers[1].features);
+  ok("admin-only: forged preview token is ignored", !("lend" in (await cfgFeat({ "x-enshrinc-preview": "x".repeat(32) })).features));
+  await adm("POST", "/settings/features", { value: { lend: "on" } });
+  ok("on: everyone sees it", (await cfgFeat()).features.lend === true);
+  ok("admin: bad flag value refused", (await adm("POST", "/settings/features", { value: { lend: "yes" } })).status === 400);
+  await adm("POST", "/settings/features", { value: { lend: "off" } });
+
+  // settings validation and CA check
+  ok("admin: fee above the program cap refused", (await adm("POST", "/settings/tiers", { value: [{ ...DEFAULTS.tiers[0], feeBps: 150 }] })).status === 400);
+  ok("admin: CA that is not a mint refused", (await adm("POST", "/settings/token", { value: { ca: relayer.publicKey.toBase58() } })).status === 400);
+  const setCa = await adm("POST", "/settings/token", { value: { ca: mint.publicKey.toBase58(), symbol: "TEST" } });
+  ok("admin: real mint accepted as CA (no redeploy)", setCa.status === 200 && (await cfgFeat()).beta === false);
+  ok("admin: manual tier refused while the CA is set", (await adm("POST", `/users/1/tier`, { tier: "pro" })).status === 400);
+  await adm("POST", "/settings/token", { value: { ca: null } });
+  const tiers = structuredClone(DEFAULTS.tiers); tiers[1].minUsd = 500; tiers[1].maxSessionKeys = 4;
+  ok("admin: tiers edited", (await adm("POST", "/settings/tiers", { value: tiers })).status === 200 && (await cfgFeat()).tiers[1].minUsd === 500);
+  await adm("POST", "/settings/tiers", { value: DEFAULTS.tiers });
+  const al = await adm("POST", "/settings/alerts", { value: { telegramBotToken: "123456789:" + "A".repeat(35), telegramChatId: "12345" } });
+  ok("admin: telegram token stored but never returned", al.status === 200 && al.body.settings.alerts.telegramBotToken === "********" && (await c.settings.get()).alerts.telegramBotToken.startsWith("123456789:"));
+  await adm("POST", "/settings/alerts", { value: { telegramBotToken: "", telegramChatId: "" } });
+
+  // users
+  const us = await adm("GET", "/users");
+  const alice = us.body.items?.find((x: any) => x.wallet === guardian.publicKey.toBase58());
+  ok("admin: users list with vaults, trades, turnover", us.status === 200 && alice?.vaults === 1 && alice?.trades === 2 && alice?.turnoverLamports === "130000000", JSON.stringify(alice));
+  ok("admin: search by vault address", (await adm("GET", `/users?q=${vault.toBase58()}`)).body.items?.[0]?.id === alice?.id);
+  const ud = await adm("GET", `/users/${alice.id}`);
+  ok("admin: user detail (vaults, keys, events)", ud.status === 200 && ud.body.vaults[0].address === vault.toBase58() && ud.body.events.length > 5 && ud.body.feesLamports === "1300000");
+  ok("admin: manual beta tier", (await adm("POST", `/users/${alice.id}/tier`, { tier: "pro" })).status === 200 && (await call("GET", "/v1/me")).body.tier.tier.id === "pro");
+  await adm("POST", `/users/${alice.id}/tier`, { tier: null });
+
+  // monitoring
+  const mon = await adm("GET", "/monitor?range=24h");
+  ok("monitor: deposits, withdrawals, trades, treasury income, relayer, rejected", mon.status === 200 && mon.body.deposits.count === 2 && mon.body.withdrawals.count === 5 && mon.body.trades.count === 2 && mon.body.treasury.feeLamports === "1300000" && mon.body.chain.relayer.balanceLamports > 0,
+    JSON.stringify({ d: mon.body.deposits, w: mon.body.withdrawals, t: mon.body.trades, f: mon.body.treasury, r: mon.body.rejected.total }));
+  // alerts: relayer below threshold -> alert opens; threshold back -> resolves
+  const relCfg = structuredClone(DEFAULTS.relayer); relCfg.lowBalanceAlertLamports = 1_000 * LAMPORTS_PER_SOL;
+  await adm("POST", "/settings/relayer", { value: relCfg });
+  const sig1 = await new Monitor(c).check();
+  ok("alert: low relayer balance opens", sig1.some((x) => x.key === "relayer_low") && (await adm("GET", "/overview")).body.alerts.some((a: any) => a.key === "relayer_low"));
+  await adm("POST", "/settings/relayer", { value: DEFAULTS.relayer });
+  await new Monitor(c).check();
+  ok("alert: resolves when fixed", !(await adm("GET", "/overview")).body.alerts.some((a: any) => a.key === "relayer_low"));
+
+  // emergency pause: off-chain + on-chain; SHRINCS withdrawal keeps working
+  const pz = await adm("POST", "/pause", { trading: true, deposits: true, onchain: true });
+  ok("pause: on-chain set_config PAUSED sent", pz.status === 200 && typeof pz.body.onchain.signature === "string", JSON.stringify(pz.body.onchain));
+  ok("pause: config account paused on chain", (await adm("GET", "/overview")).body.chain.onchain.paused === true);
+  await action("on-chain paused: SHRINCS withdrawal still works", { kind: "withdraw_sol", to: dest.toBase58(), amount: "1000" }, "stateless");
+  ok("pause: new wallets refused", (await call("POST", "/v1/vaults", { pubkey: "ab".repeat(48) })).status === 503);
+  await c.settings.set("pause", { trading: false, deposits: false });
+  const sneak = await call("POST", "/v1/vaults", { pubkey: Buffer.from(shr.keygen(shr.seedFromMnemonic(shr.mnemonicNew()), SHAPE_BALANCED, DEFAULT_DEPTH).pk).toString("hex") });
+  ok("on-chain pause holds even with the off-chain flag cleared", sneak.status === 422 && sneak.body.error === "tx_rejected", sneak.body.message);
+  const mon2 = await adm("GET", "/monitor?range=24h");
+  ok("monitor: rejected transaction counted and listed", mon2.body.rejected.simulation >= 1 && mon2.body.rejected.recent.some((x: any) => x.source === "simulation"), JSON.stringify(mon2.body.rejected.recent?.[0]));
+  const un = await adm("POST", "/pause", { trading: false, deposits: false, onchain: false });
+  ok("resume: on-chain unpaused", un.status === 200 && typeof un.body.onchain.signature === "string" && (await adm("GET", "/overview")).body.chain.onchain.paused === false);
+
+  // journal, password change, logout
+  const au = await adm("GET", "/audit");
+  const acts = (au.body.items as any[]).map((x) => x.action);
+  ok("audit: logins, lockout, settings, pause, tier changes recorded", ["login", "login_failed", "lockout", "settings.features", "settings.token", "pause", "user.tier"].every((a) => acts.includes(a)), [...new Set(acts)].join(","));
+  ok("password: wrong current refused", (await adm("POST", "/password", { current: "nope", next: "another long password" })).status === 400);
+  ok("password: too short refused", (await adm("POST", "/password", { current: ADMIN_PW, next: "short" })).status === 400);
+  const old = cookie;
+  ok("password: changed", (await adm("POST", "/password", { current: ADMIN_PW, next: "another long password 2" })).status === 200);
+  cookie = old;
+  ok("password: old sessions end", (await adm("GET", "/session")).status === 401);
+  cookie = "";
+  ok("password: old password no longer works", (await adm("POST", "/login", { password: ADMIN_PW }, "10.0.0.9")).status === 401);
+  ok("password: new password works", (await adm("POST", "/login", { password: "another long password 2" }, "10.0.0.9")).status === 200);
+  const { rows: hrow } = await db.query("SELECT password_hash FROM admin_secret");
+  ok("password stored as Argon2id hash only", /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/.test(hrow[0].password_hash) && !hrow[0].password_hash.includes("another"));
+  await adm("POST", "/logout");
+  ok("logout ends the session", (await adm("GET", "/session")).status === 401);
+  ok("logout ends the preview token", !("lend" in (await cfgFeat({ "x-enshrinc-preview": preview })).features) && (await cfgFeat({ "x-enshrinc-preview": preview })).preview === false);
+}
 
 // ---- relayer accounting ----
 const { rows } = await db.query("SELECT count(*)::int n, sum(net_lamports)::bigint s, count(*) FILTER (WHERE NOT ok)::int bad FROM relayer_txs");

@@ -215,3 +215,4 @@ fieldset.routes legend { font-size: 13px; color: var(--soft); padding: 0 6px; }
   .logo img { height: 22px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+.linklike { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }

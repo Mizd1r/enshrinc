@@ -133,6 +133,10 @@
                       "required": [],
                       "additionalProperties": true,
                       "description": "hidden updates that are switched on: id -> true"
+                    },
+                    "preview": {
+                      "type": "boolean",
+                      "description": "true when the request carries a valid admin preview token (admin-only updates included)"
                     }
                   },
                   "required": [],

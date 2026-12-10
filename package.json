@@ -12,6 +12,7 @@
   },
   "workspaces": [
     "apps/api",
-    "apps/web"
+    "apps/web",
+    "apps/admin"
   ]
 }

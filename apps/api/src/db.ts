@@ -77,6 +77,32 @@ const MIGRATIONS: string[] = [
      message TEXT NOT NULL,
      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
    );`,
+  // 2: admin panel: audit log, alerts, password (overrides ADMIN_PASSWORD_HASH once changed in the panel)
+  `CREATE TABLE admin_audit (
+     id BIGSERIAL PRIMARY KEY,
+     action TEXT NOT NULL,              -- login | login_failed | lockout | logout | settings.<key> | pause | user.tier | password | alerts.test
+     detail JSONB,
+     ip TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   );
+   CREATE INDEX admin_audit_time ON admin_audit(id DESC);
+   CREATE TABLE alerts (
+     id BIGSERIAL PRIMARY KEY,
+     key TEXT NOT NULL,                 -- relayer_low | rpc_down | errors | tx_failures | budget | lockout | ...
+     level TEXT NOT NULL,               -- warn | critical
+     message TEXT NOT NULL,
+     opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+     resolved_at TIMESTAMPTZ,
+     notified BOOLEAN NOT NULL DEFAULT false
+   );
+   CREATE UNIQUE INDEX alerts_open ON alerts(key) WHERE resolved_at IS NULL;
+   CREATE TABLE admin_secret (
+     id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+     password_hash TEXT NOT NULL,
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   );
+   CREATE INDEX app_errors_time ON app_errors(created_at DESC);
+   CREATE INDEX relayer_txs_ok ON relayer_txs(created_at DESC) WHERE NOT ok;`,
 ];
 
 export async function connectDb(url: string): Promise<Db> {

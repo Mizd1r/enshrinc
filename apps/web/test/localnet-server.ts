@@ -9,6 +9,8 @@ import { memoryKV, kvJson } from "../../api/src/kv.ts";
 import { makeChain, Relay } from "../../api/src/chain.ts";
 import { SettingsStore, DEFAULTS } from "../../api/src/settings.ts";
 import { Auth } from "../../api/src/auth.ts";
+import { AdminAuth, hashPassword } from "../../api/src/adminauth.ts";
+import { Monitor } from "../../api/src/monitor.ts";
 import { Indexer } from "../../api/src/indexer.ts";
 import { buildApp } from "../../api/src/server.ts";
 import type { Ctx } from "../../api/src/ctx.ts";
@@ -69,11 +71,13 @@ const market: Market = {
   search: async () => [info(M)],
 };
 
-const env = loadEnv({ rpcUrl: rpc, programId: pid, devAuth: true, relayerSecret: relayer.secretKey, production: false, port: 8787, host: "127.0.0.1", indexerIntervalMs: 3000 });
+// admin panel (built apps/admin/dist) under a fixed test path; the deployer is the on-chain admin here
+const ADMIN_PATH = "ctl-localnet-e2e-0001", ADMIN_PASSWORD = "admin password e2e";
+const env = loadEnv({ rpcUrl: rpc, programId: pid, devAuth: true, relayerSecret: relayer.secretKey, production: false, port: 8787, host: "127.0.0.1", indexerIntervalMs: 3000, adminPath: ADMIN_PATH, adminPasswordHash: await hashPassword(ADMIN_PASSWORD), adminSecret: null });
 const db = await connectDb(env.databaseUrl);
 const kv = memoryKV();
 const chain = makeChain(rpc, relayer.secretKey, pid);
-const c: Ctx = { env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router, auth: new Auth(db, env, null), shrincs: await loadShrincs(readFileSync(env.wasmPath)), poke: () => {} };
+const c: Ctx = { env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router, auth: new Auth(db, env, null), shrincs: await loadShrincs(readFileSync(env.wasmPath)), admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {} };
 const relaxed = structuredClone(DEFAULTS.relayer); relaxed.perIpPerMinute = 10_000;
 await c.settings.set("relayer", relaxed);
 const indexer = new Indexer(c);
@@ -87,5 +91,6 @@ for (const r of ["1h", "6h", "24h", "7d"]) {
 const app = await buildApp(c, { logger: false });
 await app.listen({ port: env.port, host: env.host });
 indexer.start();
-writeFileSync("/tmp/enshrinc-web-localnet.json", JSON.stringify({ rpc, mint: M, programId: pid, relayer: relayer.publicKey.toBase58(), treasury: treasury.publicKey.toBase58(), deployer: deployerPath }));
+new Monitor(c).start(5000);
+writeFileSync("/tmp/enshrinc-web-localnet.json", JSON.stringify({ rpc, mint: M, programId: pid, relayer: relayer.publicKey.toBase58(), treasury: treasury.publicKey.toBase58(), deployer: deployerPath, admin: `http://127.0.0.1:8787/${ADMIN_PATH}/`, adminPassword: ADMIN_PASSWORD }));
 console.log(`web localnet API on :8787, test mint ${M}`);

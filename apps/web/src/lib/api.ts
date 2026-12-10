@@ -6,6 +6,7 @@ export interface Config {
   programId: string; relayer: string; network: string; version: string;
   token: { ca: string | null; symbol: string; priceUsd: number | null }; beta: boolean; tiers: Tier[];
   routes: { jupiter: boolean; pumpfun: boolean; pumpswap: boolean }; pause: { trading: boolean; deposits: boolean }; features: Record<string, unknown>;
+  preview?: boolean;
 }
 export interface VaultRef { address: string; pubkey: string; guardian: string; depth: number; createdAt: string }
 export interface Me {
@@ -43,6 +44,12 @@ export class ApiError extends Error {
   }
 }
 
+// Set by the admin panel (same origin) to show hidden updates in "admin only" mode. It grants
+// nothing else; the server ignores unknown or expired values.
+export const PREVIEW_KEY = "enshrinc.adminPreview";
+export const adminPreview = () => { try { return localStorage.getItem(PREVIEW_KEY); } catch { return null; } };
+export const endAdminPreview = () => { try { localStorage.removeItem(PREVIEW_KEY); } catch { /* storage blocked */ } location.reload(); };
+
 export type TokenGetter = () => Promise<string | null>;
 let authHeader: () => Promise<string | null> = async () => null;
 export function setAuth(f: () => Promise<string | null>) { authHeader = f; }
@@ -51,6 +58,8 @@ async function call<T>(method: "GET" | "POST", path: string, body?: unknown, opt
   const headers: Record<string, string> = {};
   if (opts.auth !== false) { const h = await authHeader(); if (h) headers.authorization = h; }
   if (body !== undefined) headers["content-type"] = "application/json";
+  const preview = adminPreview();
+  if (preview) headers["x-enshrinc-preview"] = preview;
   let r: Response;
   try {
     r = await fetch(API_URL + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: opts.signal });

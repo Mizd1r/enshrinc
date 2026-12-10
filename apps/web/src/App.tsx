@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { Enshrinc, SHAPE_BALANCED } from "../../../packages/enshrinc-sdk/src/index.ts";
-import { api, errorText, type Config, type Me } from "./lib/api.ts";
+import { api, errorText, endAdminPreview, type Config, type Me } from "./lib/api.ts";
 import { useAccount } from "./lib/account.tsx";
 import { WalletProvider, useWallet } from "./lib/wallet.tsx";
 import { go, useRoute, type Route } from "./lib/router.ts";
@@ -107,6 +107,7 @@ function Shell() {
         <Button kind="quiet" onClick={() => void acc.logout()}>Log out</Button>
       </header>
       {w.cfg.network !== "mainnet-beta" && <div className="netbar">Network: {w.cfg.network}</div>}
+      {w.cfg.preview && <div className="netbar">Admin preview: updates set to “admin only” are visible. <button className="linklike" onClick={endAdminPreview}>Exit preview</button></div>}
       <main>
         {!verified ? <Notice kind="error">This wallet's address does not match your SHRINCS key and Privy wallet. Do not deposit. Reload, and contact support if it persists.</Notice> : (
           <>

@@ -25,6 +25,14 @@ export interface Env {
   indexerIntervalMs: number;
   wasmPath: string;
   trustProxy: boolean;
+  /** Hidden admin prefix (no slashes, >= 16 chars). Empty = admin panel off. */
+  adminPath: string;
+  /** Bootstrap admin password hash (Argon2id PHC). A password changed in the panel overrides it. */
+  adminPasswordHash: string;
+  /** On-chain Config admin key (only used for set_config PAUSED from the panel). */
+  adminSecret: Uint8Array | null;
+  telegramBotToken: string;
+  adminStaticDir: string;
 }
 
 export function loadEnv(over: Partial<Env> = {}): Env {
@@ -48,8 +56,14 @@ export function loadEnv(over: Partial<Env> = {}): Env {
     indexerIntervalMs: num(e.INDEXER_INTERVAL_MS, 10_000),
     wasmPath: e.SHRINCS_WASM_PATH ?? new URL("../../../target/wasm32-unknown-unknown/release/shrincs_wasm.wasm", import.meta.url).pathname,
     trustProxy: e.TRUST_PROXY !== "0",
+    adminPath: (e.ADMIN_PATH ?? "").replace(/^\/+|\/+$/g, ""),
+    adminPasswordHash: e.ADMIN_PASSWORD_HASH ?? "",
+    adminSecret: e.ADMIN_KEYPAIR_PATH ? Uint8Array.from(JSON.parse(readFileSync(e.ADMIN_KEYPAIR_PATH, "utf8"))) : null,
+    telegramBotToken: e.TELEGRAM_BOT_TOKEN ?? "",
+    adminStaticDir: e.ADMIN_STATIC_DIR ?? new URL("../../admin/dist", import.meta.url).pathname,
     ...over,
   };
   if (env.production && env.devAuth) throw new Error("DEV_AUTH is not allowed in production");
+  if (env.adminPath && !/^[A-Za-z0-9_-]{16,64}$/.test(env.adminPath)) throw new Error("ADMIN_PATH must be 16-64 chars of A-Z a-z 0-9 _ -");
   return env;
 }

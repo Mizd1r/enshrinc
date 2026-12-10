@@ -122,7 +122,9 @@ export class Relay {
     } catch (e: any) {
       await this.settle(rec.reserved, 0);
       const logs = e?.logs ?? e?.transactionLogs ?? (await e?.getLogs?.(this.c.conn).catch(() => null)) ?? [];
-      throw new ApiError(422, "tx_rejected", describe(e?.message, logs), { stage: "simulation" });
+      const why = describe(e?.message, logs);
+      await this.db.query("INSERT INTO app_errors(source, message) VALUES ($1, $2)", [`tx_rejected:${rec.kind}`, `${rec.vault ?? "-"}: ${why}`.slice(0, 500)]).catch(() => {});
+      throw new ApiError(422, "tx_rejected", why, { stage: "simulation" });
     }
     const res = await this.confirm(tx, sig);
     const meta = (await this.c.conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null))?.meta;

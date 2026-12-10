@@ -28,7 +28,18 @@ export interface Settings {
   pause: { trading: boolean; deposits: boolean }; // SHRINCS withdrawals are never paused
   features: { launch: FlagState; lend: FlagState; stealth: FlagState };
   swap: { maxQuoteAgeSec: number; maxPriceImpactPct: number };
+  launch: { buybackPct: number }; // Enshrinc Launch: share of creator fees that buys back and burns $ENSHRINC
+  alerts: {
+    telegramBotToken: string; // never returned by the admin API (masked)
+    telegramChatId: string;
+    webhookUrl: string; // optional: POST {key, level, message, resolved}
+    errorsPer10Min: number;
+    txFailuresPer10Min: number;
+  };
 }
+
+export const SETTINGS_KEYS = ["token", "beta", "tiers", "relayer", "routes", "pause", "features", "swap", "launch", "alerts"] as const;
+export const FEATURES = ["launch", "lend", "stealth"] as const;
 
 export const DEFAULTS: Settings = {
   token: { ca: null, symbol: "ENSHRINC" },
@@ -46,6 +57,8 @@ export const DEFAULTS: Settings = {
   pause: { trading: false, deposits: false },
   features: { launch: "off", lend: "off", stealth: "off" },
   swap: { maxQuoteAgeSec: 30, maxPriceImpactPct: 25 },
+  launch: { buybackPct: 30 },
+  alerts: { telegramBotToken: "", telegramChatId: "", webhookUrl: "", errorsPer10Min: 20, txFailuresPer10Min: 5 },
 };
 
 export class SettingsStore {
@@ -75,15 +88,66 @@ export class SettingsStore {
 }
 
 const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-function validate(key: keyof Settings, v: any) {
-  if (key === "token" && v.ca !== null && !B58.test(String(v.ca))) throw new Error("CA must be a base58 mint address");
+const isObj = (v: any) => v !== null && typeof v === "object" && !Array.isArray(v);
+const nonNegInt = (v: any) => Number.isSafeInteger(v) && v >= 0;
+const fail = (m: string) => { throw new Error(m); };
+/** Shape check for every key the admin can write. Throws a readable message. */
+export function validate(key: keyof Settings, v: any) {
+  if (!(SETTINGS_KEYS as readonly string[]).includes(key)) fail(`unknown settings key ${key}`);
   if (key === "tiers") {
-    if (!Array.isArray(v) || v.length === 0) throw new Error("at least one tier");
+    if (!Array.isArray(v) || v.length === 0) fail("at least one tier");
+    const ids = new Set<string>();
     for (const t of v) {
-      if (!t.id || typeof t.minUsd !== "number" || t.minUsd < 0) throw new Error("bad tier");
-      if (!Number.isInteger(t.feeBps) || t.feeBps < 0 || t.feeBps > 100) throw new Error("feeBps must be 0..100 (program cap 1%)");
-      if (!Number.isInteger(t.maxSessionKeys) || t.maxSessionKeys < 0) throw new Error("bad maxSessionKeys");
+      if (!isObj(t) || typeof t.id !== "string" || !/^[a-z0-9_-]{1,24}$/.test(t.id)) fail("tier id: 1-24 chars a-z 0-9 _ -");
+      if (ids.has(t.id)) fail(`duplicate tier id ${t.id}`);
+      ids.add(t.id);
+      if (typeof t.name !== "string" || !t.name.trim() || t.name.length > 32) fail("tier name: 1-32 chars");
+      if (typeof t.minUsd !== "number" || !Number.isFinite(t.minUsd) || t.minUsd < 0) fail("bad tier");
+      if (!Number.isInteger(t.feeBps) || t.feeBps < 0 || t.feeBps > 100) fail("feeBps must be 0..100 (program cap 1%)");
+      if (!Number.isInteger(t.maxSessionKeys) || t.maxSessionKeys < 0 || t.maxSessionKeys > 100) fail("bad maxSessionKeys (0..100)");
+      if (!isObj(t.features) || Object.values(t.features).some((x) => typeof x !== "boolean")) fail("tier features: id -> true/false");
     }
+    if (!v.some((t: any) => t.minUsd === 0)) fail("one tier must start at $0 (everyone gets at least that tier)");
+    return;
+  }
+  if (!isObj(v)) fail(`${key} must be an object`);
+  const only = (keys: string[]) => { for (const k of Object.keys(v)) if (!keys.includes(k)) fail(`${key}.${k} is not a setting`); };
+  switch (key) {
+    case "token":
+      only(["ca", "symbol"]);
+      if (v.ca !== null && !B58.test(String(v.ca))) fail("CA must be a base58 mint address");
+      if (v.symbol !== undefined && (typeof v.symbol !== "string" || !/^[A-Za-z0-9$_.-]{1,16}$/.test(v.symbol))) fail("symbol: 1-16 chars");
+      break;
+    case "beta": only(["defaultTier"]); if (typeof v.defaultTier !== "string") fail("beta.defaultTier"); break;
+    case "relayer":
+      only(Object.keys(DEFAULTS.relayer));
+      for (const [k, x] of Object.entries(v)) if (!nonNegInt(x)) fail(`relayer.${k} must be a whole number >= 0`);
+      if (v.perIpPerMinute !== undefined && v.perIpPerMinute < 10) fail("relayer.perIpPerMinute must be >= 10 (the app itself needs a few calls per page)");
+      break;
+    case "routes": case "pause":
+      only(Object.keys(DEFAULTS[key]));
+      for (const [k, x] of Object.entries(v)) if (typeof x !== "boolean") fail(`${key}.${k} must be true/false`);
+      break;
+    case "features":
+      only([...FEATURES]);
+      for (const [k, x] of Object.entries(v)) if (!["off", "admin", "on"].includes(x as string)) fail(`features.${k} must be off | admin | on`);
+      break;
+    case "swap":
+      only(Object.keys(DEFAULTS.swap));
+      if (v.maxQuoteAgeSec !== undefined && (!Number.isInteger(v.maxQuoteAgeSec) || v.maxQuoteAgeSec < 5 || v.maxQuoteAgeSec > 120)) fail("swap.maxQuoteAgeSec 5..120");
+      if (v.maxPriceImpactPct !== undefined && (typeof v.maxPriceImpactPct !== "number" || v.maxPriceImpactPct <= 0 || v.maxPriceImpactPct > 100)) fail("swap.maxPriceImpactPct 0..100");
+      break;
+    case "launch":
+      only(["buybackPct"]);
+      if (!Number.isInteger(v.buybackPct) || v.buybackPct < 0 || v.buybackPct > 100) fail("launch.buybackPct 0..100");
+      break;
+    case "alerts":
+      only(Object.keys(DEFAULTS.alerts));
+      if (v.telegramBotToken !== undefined && v.telegramBotToken !== "" && !/^\d{5,12}:[A-Za-z0-9_-]{30,60}$/.test(v.telegramBotToken)) fail("Telegram bot token looks wrong (123456:ABC...)");
+      if (v.telegramChatId !== undefined && v.telegramChatId !== "" && !/^(-?\d{3,20}|@[A-Za-z0-9_]{5,32})$/.test(v.telegramChatId)) fail("Telegram chat id: a number or @channel");
+      if (v.webhookUrl !== undefined && v.webhookUrl !== "" && !/^https:\/\/[^\s]{4,300}$/.test(v.webhookUrl)) fail("webhook must be an https:// URL");
+      for (const k of ["errorsPer10Min", "txFailuresPer10Min"]) if (v[k] !== undefined && (!Number.isInteger(v[k]) || v[k] < 1)) fail(`alerts.${k} must be >= 1`);
+      break;
   }
 }
 

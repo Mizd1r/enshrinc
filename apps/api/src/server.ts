@@ -10,6 +10,7 @@ import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import type { Ctx } from "./ctx.ts";
 import { ApiError, bad } from "./errors.ts";
 import { featureVisible } from "./settings.ts";
+import { registerAdmin } from "./admin.ts";
 import { userTier } from "./tiers.ts";
 import * as V from "./vaults.ts";
 import * as A from "./actions.ts";
@@ -89,18 +90,20 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
           token: obj({ ca: nul(str("null = beta: no price, no buy, tiers chosen by admin")), symbol: str(), priceUsd: nul(num()) }),
           beta: bool(), tiers: arr(Tier), routes: obj({ jupiter: bool(), pumpfun: bool(), pumpswap: bool() }),
           pause: obj({ trading: bool(), deposits: bool() }), features: obj({}, [], { description: "hidden updates that are switched on: id -> true" }),
+          preview: bool("true when the request carries a valid admin preview token (admin-only updates included)"),
         }),
       },
     },
-  }, async () => {
+  }, async (req) => {
     const s = await c.settings.get();
+    const preview = await c.admin.isPreview(req.headers["x-enshrinc-preview"]);
     const price = s.token.ca ? (await c.market.prices([s.token.ca]).catch(() => new Map())).get(s.token.ca) ?? null : null;
-    const features = Object.fromEntries(Object.entries(s.features).filter(([, v]) => featureVisible(v, false)).map(([k]) => [k, true]));
+    const features = Object.fromEntries(Object.entries(s.features).filter(([, v]) => featureVisible(v, preview)).map(([k]) => [k, true]));
     return {
       programId: c.chain.program.programId.toBase58(), relayer: c.chain.relayer.publicKey.toBase58(), network: c.env.rpcUrl.includes("devnet") ? "devnet" : c.env.rpcUrl.includes("127.0.0.1") || c.env.rpcUrl.includes("localhost") ? "localnet" : "mainnet-beta",
       version: VERSION, token: { ca: s.token.ca, symbol: s.token.symbol, priceUsd: price }, beta: !s.token.ca,
-      tiers: s.tiers.map((t) => ({ ...t, features: Object.fromEntries(Object.entries(t.features).filter(([k]) => featureVisible((s.features as any)[k] ?? "off", false))) })),
-      routes: s.routes, pause: s.pause, features,
+      tiers: s.tiers.map((t) => ({ ...t, features: Object.fromEntries(Object.entries(t.features).filter(([k]) => featureVisible((s.features as any)[k] ?? "off", preview))) })),
+      routes: s.routes, pause: s.pause, features, preview,
     };
   });
 
@@ -315,6 +318,8 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
     }
     return { ok: true };
   });
+
+  if (c.env.adminPath) await registerAdmin(app, c, { staticDir: c.env.adminStaticDir });
 
   return app;
 }

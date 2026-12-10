@@ -167,3 +167,75 @@ test("chart: deepest pool, numeric candles only, oldest first, cached", async ()
   await tokenChart(kv, mint, "24h", f);
   assert.equal(calls.length, 2, "second call served from cache");
 });
+
+// ---------------- admin ----------------
+import { hashPassword, verifyPassword, isArgon2Hash, AdminAuth, LIMITS } from "../src/adminauth.ts";
+import { evaluate } from "../src/monitor.ts";
+import { validate } from "../src/settings.ts";
+import { masked } from "../src/admin.ts";
+
+test("admin password: Argon2id PHC hash, verify, no plaintext, tamper fails", async () => {
+  const h = await hashPassword("a very long admin password");
+  assert.ok(isArgon2Hash(h) && h.startsWith("$argon2id$v=19$m=19456,t=2,p=1$") && !h.includes("password"));
+  assert.equal(await verifyPassword("a very long admin password", h), true);
+  assert.equal(await verifyPassword("a very long admin passworD", h), false);
+  assert.equal(await verifyPassword("x", null), false);
+  assert.equal(await verifyPassword("a very long admin password", h.slice(0, -5) + (h.at(-5) === "A" ? "B" : "A") + h.slice(-4)), false);
+  assert.equal(await verifyPassword("x", h.replace("m=19456", "m=9999999")), false); // refuses absurd params (DoS)
+  assert.notEqual(await hashPassword("same"), await hashPassword("same")); // salted
+});
+
+test("admin lockout: per IP after 5 failures, global after 30, right password refused while locked", async () => {
+  const fakeDb = { query: async () => ({ rows: [] }) } as any;
+  const a = new AdminAuth(fakeDb, memoryKV(), await hashPassword("right password 123", { m: 256, t: 1, p: 1 }));
+  for (let i = 0; i < LIMITS.ipFailures - 1; i++) assert.equal((await a.login("bad", "1.1.1.1")).ok, false);
+  const r = await a.login("bad", "1.1.1.1");
+  assert.ok(!r.ok && r.lockedNow === "ip");
+  const blocked = await a.login("right password 123", "1.1.1.1");
+  assert.ok(!blocked.ok && blocked.reason === "locked");
+  const good = await a.login("right password 123", "2.2.2.2");
+  assert.ok(good.ok);
+  assert.ok(await a.session(good.ok ? good.token : ""));
+  assert.equal(await a.isPreview(good.ok ? good.session.preview : ""), true);
+  assert.equal(await a.session("forged"), null);
+  // spread over many IPs: global lock
+  let at = -1;
+  for (let i = 0; i < LIMITS.globalFailures && at < 0; i++) if (((await a.login("bad", `9.9.${i}.1`)) as any).lockedNow === "global") at = i;
+  assert.equal(at, LIMITS.globalFailures - LIMITS.ipFailures - 1); // the 5 from 1.1.1.1 count too
+  assert.equal((await a.login("right password 123", "3.3.3.3")).ok, false);
+  await a.logout(good.ok ? good.token : "");
+  assert.equal(await a.isPreview(good.ok ? good.session.preview : ""), false);
+});
+
+test("alerts: evaluate fires on low relayer, RPC down, error spikes, budget, key mismatch", () => {
+  const base = { rpcOk: true, relayerBalance: 5e8, lowBalance: 2e8, errors10m: 0, errorsLimit: 20, txFail10m: 0, txFailLimit: 5, spentToday: 0, budget: 1e9, relayerMatches: true, dbOk: true };
+  assert.deepEqual(evaluate(base), []);
+  const keys = (o: object) => evaluate({ ...base, ...o }).map((x) => x.key);
+  assert.deepEqual(keys({ relayerBalance: 1e8 }), ["relayer_low"]);
+  assert.equal(evaluate({ ...base, relayerBalance: 1e7 })[0].level, "critical");
+  assert.deepEqual(keys({ rpcOk: false }), ["rpc_down"]);
+  assert.deepEqual(keys({ errors10m: 20 }), ["errors"]);
+  assert.deepEqual(keys({ txFail10m: 5 }), ["tx_failures"]);
+  assert.deepEqual(keys({ spentToday: 8e8 }), ["budget"]);
+  assert.deepEqual(keys({ relayerMatches: false }), ["relayer_mismatch"]);
+  assert.deepEqual(keys({ relayerMatches: null, relayerBalance: null }), []);
+});
+
+test("settings validation: every admin-writable key", () => {
+  const ok = (k: any, v: any) => assert.doesNotThrow(() => validate(k, v), `${k} ${JSON.stringify(v)}`);
+  const no = (k: any, v: any, re: RegExp) => assert.throws(() => validate(k, v), re);
+  for (const k of Object.keys(DEFAULTS)) ok(k, (DEFAULTS as any)[k]);
+  no("features", { lend: "yes" }, /off \| admin \| on/);
+  no("features", { other: "on" }, /not a setting/);
+  no("relayer", { ...DEFAULTS.relayer, perIpPerMinute: 2 }, />= 10/);
+  no("relayer", { ...DEFAULTS.relayer, dailyBudgetLamports: -1 }, /whole number/);
+  no("routes", { jupiter: "true" }, /true\/false/);
+  no("tiers", [{ ...DEFAULTS.tiers[1] }], /\$0/);
+  no("tiers", [DEFAULTS.tiers[0], DEFAULTS.tiers[0]], /duplicate/);
+  no("alerts", { ...DEFAULTS.alerts, webhookUrl: "http://x.y/z" }, /https/);
+  no("alerts", { ...DEFAULTS.alerts, telegramBotToken: "nope" }, /token/);
+  ok("alerts", { ...DEFAULTS.alerts, telegramBotToken: "123456789:" + "A".repeat(35), telegramChatId: "-1001234567890" });
+  no("launch", { buybackPct: 101 }, /0\.\.100/);
+  no("nope" as any, {}, /unknown/);
+  assert.equal(masked({ ...DEFAULTS, alerts: { ...DEFAULTS.alerts, telegramBotToken: "secret" } }).alerts.telegramBotToken, "********");
+});

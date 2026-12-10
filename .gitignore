@@ -27,3 +27,6 @@ apps/web/dist/
 apps/web/public/shrincs.wasm
 apps/web/test-results/
 apps/web/dist-localnet/
+
+# admin panel build output
+apps/admin/dist/
