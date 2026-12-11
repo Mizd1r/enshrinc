@@ -40,7 +40,7 @@ export default function PrivyAccount({ children }: { children: ReactNode }) {
     <PrivyProvider
       appId={APP_ID}
       config={{
-        appearance: { theme: "dark", accentColor: "#7C42FA", walletChainType: "solana-only", logo: "/logo.svg", landingHeader: "Log in to Enshrinc" },
+        appearance: { theme: document.documentElement.classList.contains("dark") ? "dark" : "light", accentColor: "#7C42FA", walletChainType: "solana-only", logo: "/logo.svg", landingHeader: "Log in to Enshrinc" },
         embeddedWallets: { solana: { createOnLogin: "all-users" }, ethereum: { createOnLogin: "off" } },
         externalWallets: { solana: { connectors } },
       }}

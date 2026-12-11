@@ -92,6 +92,22 @@ describe("session swap check", () => {
   });
 });
 
+describe("Jito tip in a swap (relayer pays)", () => {
+  const sk = Keypair.generate().publicKey, mint = Keypair.generate().publicKey, treasury = Keypair.generate().publicKey;
+  const TIP = new PublicKey("96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5");
+  const swapWith = (extra: TransactionInstruction[]) => msgB64([cb, P.sessionSwap({
+    sessionKey: sk, relayer, treasury, vault, vaultToken: Keypair.generate().publicKey, mint, side: 0, route: ROUTE.JUPITER, feeBps: 100,
+    amountIn: 100_000_000n, minOut: 990n, quoteOut: 1000n, routeKeys: [{ pubkey: vault, isSigner: false, isWritable: true }], routeData: new Uint8Array([1]),
+  }), ...extra]);
+  const o = { relayer: relayer.toBase58(), sessionKey: sk.toBase58(), programId: P.programId.toBase58(), side: "buy" as const, amount: 100_000_000n, minOut: 990n, maxFeeBps: 100 };
+  const tip = (from: PublicKey, to: PublicKey, lamports: number) => SystemProgram.transfer({ fromPubkey: from, toPubkey: to, lamports });
+  it("accepts one small tip from the relayer to a Jito tip account", () => { expect(() => checkSwap(swapWith([tip(relayer, TIP, 50_000)]), o)).not.toThrow(); });
+  it("rejects a tip to any other account", () => { expect(() => checkSwap(swapWith([tip(relayer, Keypair.generate().publicKey, 50_000)]), o)).toThrow(/System/); });
+  it("rejects a large tip", () => { expect(() => checkSwap(swapWith([tip(relayer, TIP, 50_000_000)]), o)).toThrow(/System/); });
+  it("rejects two tips", () => { expect(() => checkSwap(swapWith([tip(relayer, TIP, 1000), tip(relayer, TIP, 1000)]), o)).toThrow(/System/); });
+  it("rejects System transfers from anyone but the relayer", () => { expect(() => checkSwap(swapWith([tip(vault, TIP, 1000)]), o)).toThrow(); });
+});
+
 describe("helpers", () => {
   it("unsignedTx lays out signature slots for a v0 message", () => {
     const m = Uint8Array.from(atob(msgB64([P.revokeSessionGuardian(guardian, vault, Keypair.generate().publicKey, relayer)])), (c) => c.charCodeAt(0));

@@ -77,8 +77,8 @@ const env = loadEnv({ rpcUrl: rpc, programId: pid, devAuth: true, relayerSecret:
 const db = await connectDb(env.databaseUrl);
 const kv = memoryKV();
 const chain = makeChain(rpc, relayer.secretKey, pid);
-const c: Ctx = { env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router, auth: new Auth(db, env, null), shrincs: await loadShrincs(readFileSync(env.wasmPath)), admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {} };
-const relaxed = structuredClone(DEFAULTS.relayer); relaxed.perIpPerMinute = 10_000;
+const c: Ctx = { env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router, auth: new Auth(db, env, null), shrincs: await loadShrincs(readFileSync(env.wasmPath)), admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {}, watch: () => {} };
+const relaxed = structuredClone(DEFAULTS.relayer); relaxed.perIpPerMinute = 10_000; relaxed.jitoTipLamports = 0; // localnet: Jito tip accounts do not exist
 await c.settings.set("relayer", relaxed);
 const indexer = new Indexer(c);
 c.poke = (v) => indexer.poke(v);

@@ -16,7 +16,16 @@ export function decode(b64: string) {
   return { bytes, msg: VersionedMessage.deserialize(bytes) };
 }
 
-function base(msg: VersionedMessage, o: { relayer: string; signer: string; programs: PublicKey[] }) {
+/** Jito tip accounts (same list as the API's chain.ts). A swap may carry one tip, paid by the relayer. */
+const JITO_TIPS = new Set([
+  "96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5", "HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe", "Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY",
+  "ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1zt6iGPaS49", "DfXygSm4jCyNCybVYYK6DwvWqjKee8pbDmJGcLWNDXjh", "ADuUkR4vqLUMWXxW9gh6D6L8pMSawimctcNZ5pGwDcEt",
+  "DttWaMuVvTiduZRnguLF7jNxTgiMBZ1hyAumKUiL2KRL", "3AVi9Tg9Uo68tJfuvoKvqKNWKkC5wPdSSdeBnizKZ6jT",
+]);
+const SYSTEM = new PublicKey("11111111111111111111111111111111");
+const MAX_TIP = 10_000_000n;
+
+function base(msg: VersionedMessage, o: { relayer: string; signer: string; programs: PublicKey[]; jitoTip?: boolean }) {
   const keys = msg.staticAccountKeys;
   const h = msg.header;
   if (!keys[0]?.equals(new PublicKey(o.relayer))) fail("the network fee must be paid by the Enshrinc relayer");
@@ -24,8 +33,17 @@ function base(msg: VersionedMessage, o: { relayer: string; signer: string; progr
   if (i < 0 || i >= h.numRequiredSignatures) fail("our key is not a signer of this transaction");
   // signer + read-only: it cannot be debited by anything in this transaction
   if (i < h.numRequiredSignatures - h.numReadonlySignedAccounts) fail("our key would be writable (could pay or lose funds)");
+  let tips = 0;
   for (const ix of msg.compiledInstructions) {
     const pid = keys[ix.programIdIndex];
+    if (o.jitoTip && pid.equals(SYSTEM)) {
+      // only: relayer → Jito tip account, System transfer, small amount, once
+      const [from, to] = ix.accountKeyIndexes;
+      const ok = ix.data.length === 12 && ix.data[0] === 2 && ix.data[1] === 0 && ix.data[2] === 0 && ix.data[3] === 0 && ix.accountKeyIndexes.length === 2
+        && from === 0 && to !== undefined && to < keys.length && JITO_TIPS.has(keys[to].toBase58()) && u64At(ix.data, 4) <= MAX_TIP && ++tips === 1;
+      if (!ok) fail("unexpected System program instruction");
+      continue;
+    }
     if (!o.programs.some((p) => p.equals(pid))) fail(`unexpected program ${pid.toBase58()}`);
   }
   return keys;
@@ -64,7 +82,7 @@ const INIT_UVA = [94, 6, 202, 115, 255, 96, 232, 183];
 /** Session key signs one swap with the amounts it was quoted. */
 export function checkSwap(b64: string, o: { relayer: string; sessionKey: string; programId: string; side: "buy" | "sell"; amount: bigint; minOut: bigint; maxFeeBps: number }) {
   const { msg, bytes } = decode(b64);
-  const keys = base(msg, { relayer: o.relayer, signer: o.sessionKey, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId, ATA_PROGRAM, PUMP_FUN, PUMP_SWAP] });
+  const keys = base(msg, { relayer: o.relayer, signer: o.sessionKey, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId, ATA_PROGRAM, PUMP_FUN, PUMP_SWAP], jitoTip: true });
   // direct pump routes: the relayer may first create its volume accumulator (rent from the relayer);
   // nothing else from the pump programs at top level
   for (const ix of msg.compiledInstructions) {
@@ -99,7 +117,7 @@ export function checkLaunch(b64: string, o: {
   sellBps: number; noWithdraw: boolean; buyLamports: bigint; minOut: bigint; maxFeeBps: number;
 }) {
   const { msg, bytes } = decode(b64);
-  const keys = base(msg, { relayer: o.relayer, signer: o.sessionKey, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId, ATA_PROGRAM, PUMP_FUN] });
+  const keys = base(msg, { relayer: o.relayer, signer: o.sessionKey, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId, ATA_PROGRAM, PUMP_FUN], jitoTip: true });
   if (!keys.slice(0, msg.header.numRequiredSignatures).some((k) => k.equals(new PublicKey(o.mint)))) fail("the new coin's key is not a signer");
   for (const ix of msg.compiledInstructions) {
     if (keys[ix.programIdIndex].equals(PUMP_FUN) && !(ix.data.length === 8 && INIT_UVA.every((b, i) => ix.data[i] === b))) fail("unexpected pump.fun instruction");
