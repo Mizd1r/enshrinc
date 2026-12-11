@@ -80,7 +80,7 @@ export function checkGuardianRevoke(b64: string, o: { relayer: string; guardian:
 const INIT_UVA = [94, 6, 202, 115, 255, 96, 232, 183];
 
 /** Session key signs one swap with the amounts it was quoted. */
-export function checkSwap(b64: string, o: { relayer: string; sessionKey: string; programId: string; side: "buy" | "sell"; amount: bigint; minOut: bigint; maxFeeBps: number }) {
+export function checkSwap(b64: string, o: { relayer: string; sessionKey: string; programId: string; side: "buy" | "sell"; amount: bigint; minOut: bigint; maxFeeBps: number; mandate?: string }) {
   const { msg, bytes } = decode(b64);
   const keys = base(msg, { relayer: o.relayer, signer: o.sessionKey, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId, ATA_PROGRAM, PUMP_FUN, PUMP_SWAP], jitoTip: true });
   // direct pump routes: the relayer may first create its volume accumulator (rent from the relayer);
@@ -96,6 +96,23 @@ export function checkSwap(b64: string, o: { relayer: string; sessionKey: string;
   if (u16At(x, 3) > o.maxFeeBps) fail("platform fee is higher than your tier's");
   if (u64At(x, 5) !== o.amount) fail("amount differs from what you entered");
   if (u64At(x, 13) !== o.minOut) fail("minimum output differs from the quote");
+  if (o.mandate) {
+    // Lend your bag: the trading account (3) and its session (4) must be exactly this mandate
+    const ix = msg.compiledInstructions.find((i) => keys[i.programIdIndex].equals(new PublicKey(o.programId)))!;
+    const at = (n: number) => keys[ix.accountKeyIndexes[n]]?.toBase58();
+    if (at(3) !== o.mandate || at(4) !== o.mandate) fail("this trade is not for your mandate");
+  }
+  return bytes;
+}
+
+/** Owner's Privy wallet (guardian) closes a mandate: one mandate_close, nothing else. */
+export function checkMandateClose(b64: string, o: { relayer: string; guardian: string; programId: string; mandate: string; vault: string }) {
+  const { msg, bytes } = decode(b64);
+  const keys = base(msg, { relayer: o.relayer, signer: o.guardian, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId] });
+  const ix = msg.compiledInstructions.filter((i) => keys[i.programIdIndex].equals(new PublicKey(o.programId)));
+  if (ix.length !== 1 || ix[0].data[0] !== IX.MANDATE_CLOSE) fail("expected a single mandate close");
+  const a = ix[0].accountKeyIndexes.map((n) => keys[n]?.toBase58());
+  if (a[1] !== o.vault || a[2] !== o.mandate) fail("this closes a different mandate");
   return bytes;
 }
 

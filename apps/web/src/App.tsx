@@ -3,12 +3,14 @@ import { RiRefreshLine } from "@remixicon/react";
 import { api, errorText, type Config, type Me } from "./lib/api.ts";
 import { useAccount } from "./lib/account.tsx";
 import { coinMint, wantsLogin, replace } from "./lib/router.ts";
+import { isDesk, mandatePath } from "./lib/lend.ts";
 import { signer } from "./lib/signer.ts";
 import { Splash } from "./ui/frame.tsx";
 import { Login, hasSession } from "./screens/login.tsx";
 
 const Gate = lazy(() => import("./ui/gate.tsx"));
 const Coin = lazy(() => import("./screens/coin.tsx"));
+const Desk = lazy(() => import("./screens/desk.tsx"));
 
 export default function App() {
   const acc = useAccount();
@@ -40,6 +42,12 @@ export default function App() {
   if (coin && !err) {
     if (!cfg) return <Splash />;
     if (cfg.features.launch) return <Suspense fallback={<Splash />}><Coin mint={coin} cfg={cfg} /></Suspense>;
+  }
+  // Lend your bag: trader desk and mandate pages need a login but no Enshrinc wallet (only while the update is visible)
+  const mandate = mandatePath();
+  if ((mandate || isDesk()) && !err) {
+    if (!cfg) return <Splash />;
+    if (cfg.features.lend) return <Suspense fallback={<Splash />}><Desk cfg={cfg} mandate={mandate} /></Suspense>;
   }
   if (err) return <ErrorScreen text={err} />;
   if (!acc.ready) return hasSession() && !wantsLogin() ? <Splash /> : <Login onLogin={null} />;

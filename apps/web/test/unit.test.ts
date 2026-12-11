@@ -130,3 +130,46 @@ describe("helpers", () => {
     expect(isAddress("1".repeat(44))).toBe(false);
   });
 });
+
+// ---------------- Lend your bag ----------------
+import { checkMandateClose } from "../src/lib/txcheck.ts";
+import { termsOf, DEFAULT_TERMS } from "../src/lib/lend.ts";
+
+describe("mandate trade check", () => {
+  const sk = Keypair.generate().publicKey, mint = Keypair.generate().publicKey, treasury = Keypair.generate().publicKey;
+  const md = P.mandatePda(vault, sk);
+  const swap = (holder: PublicKey, mandate = true) => msgB64([cb, P.sessionSwap({
+    sessionKey: sk, relayer, treasury, vault: holder, vaultToken: Keypair.generate().publicKey, mint, side: 0, route: ROUTE.JUPITER, feeBps: 100,
+    amountIn: 100n, minOut: 1n, quoteOut: 1n, routeKeys: [{ pubkey: holder, isSigner: false, isWritable: true }], routeData: new Uint8Array([1]), mandate,
+  })]);
+  const o = { relayer: relayer.toBase58(), sessionKey: sk.toBase58(), programId: P.programId.toBase58(), side: "buy" as const, amount: 100n, minOut: 1n, maxFeeBps: 100, mandate: md.toBase58() };
+  it("accepts a trade of this mandate (mandate is account 3 and 4)", () => { expect(() => checkSwap(swap(md), o)).not.toThrow(); });
+  it("rejects a trade of another mandate", () => { expect(() => checkSwap(swap(P.mandatePda(vault, Keypair.generate().publicKey)), o)).toThrow(/not for your mandate/); });
+  it("rejects the key trading the owner's vault instead", () => { expect(() => checkSwap(swap(vault, false), o)).toThrow(/not for your mandate/); });
+});
+
+describe("mandate close check (owner's Privy wallet)", () => {
+  const md = P.mandatePda(vault, Keypair.generate().publicKey), payout = Keypair.generate().publicKey;
+  const o = { relayer: relayer.toBase58(), guardian: guardian.toBase58(), programId: P.programId.toBase58(), mandate: md.toBase58(), vault: vault.toBase58() };
+  it("accepts one close of this mandate", () => { expect(() => checkMandateClose(msgB64([cb, P.mandateClose(guardian, vault, md, payout)]), o)).not.toThrow(); });
+  it("rejects closing another mandate", () => { expect(() => checkMandateClose(msgB64([P.mandateClose(guardian, vault, Keypair.generate().publicKey, payout)]), o)).toThrow(/different mandate/); });
+  it("rejects anything bundled with it", () => { expect(() => checkMandateClose(msgB64([P.mandateClose(guardian, vault, md, payout), P.revokeSessionGuardian(guardian, vault, Keypair.generate().publicKey, relayer)]), o)).toThrow(/single/); });
+  it("rejects the guardian paying the fee", () => { expect(() => checkMandateClose(msgB64([P.mandateClose(guardian, vault, md, payout)], guardian), o)).toThrow(/relayer/); });
+});
+
+describe("mandate terms form", () => {
+  const t = { ...DEFAULT_TERMS, amountSol: "0.5" };
+  it("fills limits from the amount and builds rules", () => {
+    const r = termsOf(t, 1_000_000_000n);
+    expect(r.err).toBeNull();
+    expect(r.amount).toBe(500_000_000n);
+    expect(r.shareBps).toBe(2000);
+    expect(r.rules!.perTradeLamports).toBe("500000000");
+    expect(r.rules!.expiresAt).toBeGreaterThan(Date.now() / 1000 + 29 * 86400);
+  });
+  it("refuses a share over 50%, more than the wallet, no routes", () => {
+    expect(termsOf({ ...t, sharePct: "51" }, null).err).toMatch(/share/);
+    expect(termsOf(t, 100n).err).toMatch(/wallet/);
+    expect(termsOf({ ...t, routes: 0 }, null).err).toMatch(/route/);
+  });
+});

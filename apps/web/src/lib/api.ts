@@ -32,7 +32,8 @@ export type ActionJson =
   | { kind: "withdraw_sol"; to: string; amount: string }
   | { kind: "withdraw_spl"; mint: string; to: string; amount: string; tokenProgram?: string }
   | { kind: "create_session" | "update_session"; key: string; rules: RulesJson }
-  | { kind: "revoke_session"; key: string };
+  | { kind: "revoke_session"; key: string }
+  | { kind: "create_mandate"; key: string; payout: string; amount: string; shareBps: number; rules: RulesJson; requestId?: string };
 export interface Prepared { id: string; nonce: string; leaf: string | null; mode: "stateful" | "stateless"; message: string; domain: string }
 export interface Quote { side: string; mint: string; inAmount: string; outAmount: string; minOut: string; priceImpactPct: number; route: string[]; feeBps: number; platformFeeLamports: string; expiresInSec: number }
 
@@ -46,6 +47,21 @@ export interface PublicLaunch {
 }
 export interface MyLaunch { mint: string; name: string | null; symbol: string | null; image: string | null; createdAt: string; rules: { sellBps: number; noWithdraw: boolean } | null }
 export interface LaunchQuote { createBudgetLamports: string; buyLamports: string; outAmount: string; minOut: string; feeBps: number; expiresInSec: number }
+
+// ---------- Lend your bag ----------
+export interface TraderRow { handle: string; bio: string; accepting: boolean; since: string; mandates: number; active: number; depositLamports: string; pnlLamports: string; pnlPct: number; volumeLamports: string; trades: number; maxDrawdownPct: number }
+export interface PublicMandate { address: string; shareBps: number; depositLamports: string; pnlLamports: string; pnlPct: number; volumeLamports: string; trades: number; maxDrawdownPct: number; open: boolean; createdAt: string; closedAt: string | null }
+export interface MyMandate extends PublicMandate { role: "owner" | "trader"; traderKey: string; payout: string; joined: boolean; expiresAt: number }
+export interface TraderProfile { handle: string; bio: string; payout: string; public: boolean; accepting: boolean; createdAt: string }
+export interface LendRequest { id: string; vault: string; trader: string; payout: string; amount: string; shareBps: number; rules: RulesJson; note: string; status: string; traderKey: string | null; mandate: string | null; createdAt: string; updatedAt: string }
+export interface MandatePosition { mint: string; amount: string; decimals: number | null; liquidationLamports: string; tokenProgram: string }
+export interface MandateView {
+  address: string; role: "owner" | "trader"; vault: string | null; traderKey: string; payout: string; shareBps: number; depositLamports: string; rules: RulesJson; createdAt: string;
+  open: boolean; closedAt: string | null; expired: boolean; joined: boolean; solEquityLamports: string; positions: MandatePosition[]; equityLamports: string; hwmLamports: string;
+  paidLamports: string; dueLamports: string; pnlLamports: string; pnlPct: number; ownerPnlLamports: string; volumeLamports: string; trades: number; maxDrawdownPct: number;
+  spentTodayLamports: string; series: { t: number; equity: string; paid: string }[];
+}
+export interface InvitePreview { address: string; shareBps: number; depositLamports: string; rules: RulesJson; joined: boolean; open: boolean; traderKey: string; payout: string; createdAt: string }
 
 export class ApiError extends Error {
   status: number; code: string; rule?: string; details: Record<string, unknown>;
@@ -96,8 +112,9 @@ export const api = {
   sessions: (a: string) => call<{ items: Session[] }>("GET", `/v1/vaults/${a}/sessions`),
   history: (a: string, o: { before?: number; limit?: number; kind?: string } = {}) => call<{ items: HistoryEvent[]; next: number | null }>("GET", `/v1/vaults/${a}/history${q(o)}`),
   positions: (a: string) => call<{ positions: Position[] }>("GET", `/v1/vaults/${a}/positions`),
+  // a mandate (Lend your bag) is prepared through its own hidden route; execute is shared
   prepare: (vault: string, action: ActionJson, mode?: "stateful" | "stateless", minLeaf?: bigint) =>
-    call<Prepared>("POST", "/v1/actions/prepare", { vault, action, ...(mode ? { mode } : {}), ...(minLeaf !== undefined && !mode ? { minLeaf: minLeaf.toString() } : {}) }),
+    call<Prepared>("POST", action.kind === "create_mandate" ? "/v1/lend/prepare" : "/v1/actions/prepare", { vault, action, ...(mode ? { mode } : {}), ...(minLeaf !== undefined && !mode ? { minLeaf: minLeaf.toString() } : {}) }),
   execute: (id: string, signature: string) => call<{ status: "done" | "needs_guardian"; tx?: TxToSign; signature?: string }>("POST", "/v1/actions/execute", { id, signature }),
   revokeGuardian: (vault: string, key: string) => call<{ tx: TxToSign }>("POST", "/v1/sessions/revoke-guardian", { vault, key }),
   submit: (id: string, body: { signatures?: Record<string, string>; signedTx?: string }) => call<{ signature: string }>("POST", `/v1/tx/${id}/submit`, body),
@@ -114,6 +131,25 @@ export const api = {
   myLaunches: (vault: string) => call<{ claimableLamports: string; items: MyLaunch[] }>("GET", `/v1/vaults/${vault}/launches`),
   publicLaunch: (mint: string) => call<PublicLaunch>("GET", `/v1/launch/${mint}`, undefined, { auth: false }),
   tokenSend: (signedTx: string) => call<{ signature: string }>("POST", "/v1/token/send", { signedTx }),
+  lend: {
+    traders: (sort?: string) => call<{ items: TraderRow[] }>("GET", `/v1/lend/traders${q({ sort })}`, undefined, { auth: false }),
+    trader: (handle: string) => call<{ trader: TraderRow; mandates: PublicMandate[] }>("GET", `/v1/lend/traders/${encodeURIComponent(handle)}`, undefined, { auth: false }),
+    profile: () => call<{ profile: TraderProfile | null; defaultPayout: string | null }>("GET", "/v1/lend/profile"),
+    saveProfile: (b: { handle: string; bio: string; payout?: string; public: boolean; accepting: boolean }) => call<{ profile: TraderProfile }>("POST", "/v1/lend/profile", b),
+    requests: () => call<{ outgoing: LendRequest[]; incoming: LendRequest[] }>("GET", "/v1/lend/requests"),
+    request: (b: { vault: string; trader: string; amount: string; shareBps: number; rules: RulesJson; note?: string }) => call<{ request: LendRequest }>("POST", "/v1/lend/requests", b),
+    answer: (id: string, b: { accept: boolean; key?: string }) => call<{ request: LendRequest }>("POST", `/v1/lend/requests/${id}`, b),
+    mine: () => call<{ lent: MyMandate[]; trading: MyMandate[] }>("GET", "/v1/lend/mandates"),
+    invite: (a: string) => call<InvitePreview>("GET", `/v1/lend/invite/${a}`, undefined, { auth: false }),
+    mandate: (a: string) => call<MandateView>("GET", `/v1/lend/mandates/${a}`),
+    history: (a: string) => call<{ items: HistoryEvent[] }>("GET", `/v1/lend/mandates/${a}/history`),
+    claimMessage: (a: string) => call<{ message: string }>("GET", `/v1/lend/mandates/${a}/claim`),
+    claim: (a: string, signature: string) => call<{ mandate: MandateView }>("POST", `/v1/lend/mandates/${a}/claim`, { signature }),
+    quote: (a: string, b: { sessionKey: string; mint: string; side: "buy" | "sell"; amount: string; slippageBps: number }) => call<{ tx: TxToSign; quote: Quote }>("POST", `/v1/lend/mandates/${a}/quote`, b),
+    settle: (a: string) => call<{ signature: string; paidLamports: string }>("POST", `/v1/lend/mandates/${a}/settle`),
+    close: (a: string) => call<{ tx: TxToSign; positions: number }>("POST", `/v1/lend/mandates/${a}/close`),
+    sweep: (a: string) => call<{ done: boolean }>("POST", `/v1/lend/mandates/${a}/sweep`),
+  },
 };
 
 /** Human text for any API failure, with the rule name when a session key rule blocked a trade. */
@@ -128,6 +164,11 @@ export const RULE_TEXT: Record<string, string> = {
   launch_limit: "Your launch rules: daily sell limit for this coin reached",
   launch_locked: "Your launch rules: withdrawals of this coin are locked",
   loosen: "Launch rules can only be tightened",
+  positions_open: "Sell every position first: the trader's share is paid only from realized profit",
+  nothing_due: "Nothing is due: the mandate is not above its high-water mark",
+  positions_full: "A mandate holds at most 8 tokens at once",
+  closed: "This mandate is closed",
+  not_accepting: "This trader is not taking requests",
 };
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {

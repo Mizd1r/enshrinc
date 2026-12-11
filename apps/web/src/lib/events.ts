@@ -7,8 +7,9 @@ const TITLE: Record<string, string> = {
   deposit: "Deposit", withdraw: "Withdrawal", swap: "Trade", session_create: "Session key created", session_update: "Session key changed",
   session_revoke: "Session key revoked", vault_create: "Wallet created", rejected: "Rejected transaction",
 };
-export const eventTitle = (e: HistoryEvent, sym?: string) =>
-  e.kind === "swap" ? `${e.side === "sell" ? "Sell" : "Buy"}${sym ? ` ${sym}` : ""}` : (TITLE[e.kind] ?? e.kind) + (sym && (e.kind === "deposit" || e.kind === "withdraw") ? ` ${sym}` : "");
+const LEND_TITLE: Record<string, string> = { mandate_create: "Lent to a trader", mandate_close: "Mandate closed", mandate_sweep: "Position back from a mandate" };
+export const eventTitle = (e: HistoryEvent, sym?: string) => LEND_TITLE[e.kind] ??
+  (e.kind === "swap" ? `${e.side === "sell" ? "Sell" : "Buy"}${sym ? ` ${sym}` : ""}` : (TITLE[e.kind] ?? e.kind) + (sym && (e.kind === "deposit" || e.kind === "withdraw") ? ` ${sym}` : ""));
 
 export const KIND_ICON = (e: HistoryEvent) =>
   e.kind === "deposit" ? RiDownloadLine : e.kind === "withdraw" ? RiSendPlaneLine : e.kind === "swap" ? (e.side === "sell" ? RiArrowDownLine : RiArrowUpLine)
@@ -33,12 +34,16 @@ export function eventAmount(e: HistoryEvent, tokens: Record<string, TokenInfo>):
   }
   if (e.kind === "deposit") return { main: `+${e.mint ? tok ?? "" : `${sol(e.solAmount ?? e.amount ?? 0)} SOL`}` };
   if (e.kind === "withdraw") return { main: `−${e.mint ? tok ?? "" : `${sol(e.solAmount ?? e.amount ?? 0)} SOL`}` };
+  if (e.kind === "mandate_create") return { main: `−${sol(e.solAmount ?? 0)} SOL` };
+  if (e.kind === "mandate_close") return { main: `+${sol(e.solAmount ?? 0)} SOL` };
+  if (e.kind === "mandate_sweep") return { main: `+${tok ?? sym ?? ""}` };
   return { main: "—" };
 }
 
 export function eventDetail(e: HistoryEvent) {
   const parts: string[] = [];
   if (e.counterparty && (e.kind === "withdraw" || e.kind === "deposit")) parts.push(`${e.kind === "withdraw" ? "to" : "from"} ${short(e.counterparty)}`);
+  if (e.counterparty && e.kind.startsWith("mandate_")) parts.push(`mandate ${short(e.counterparty)}`);
   if (e.kind === "swap" && e.fee) parts.push(`fee ${sol(e.fee, 6)} SOL`);
   if (e.error) parts.push(e.error);
   return parts.join(" · ");
