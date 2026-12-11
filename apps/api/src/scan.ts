@@ -226,7 +226,7 @@ export function headline(r: Report) {
 export function cardSvg(r: Report) {
   const W = 1200, H = 630, color = LEVEL_COLOR[r.level];
   const stats: [string, string][] = r.kind === "wallet"
-    ? [["Value behind key", usdText(r.usd)], ["Public for", r.daysPublic === null ? "n/a" : `${int(r.daysPublic)} days`], ["Signatures", `${r.signedExact ? "" : "≈"}${int(r.signed)}`]]
+    ? [["Value behind key", usdText(r.usd)], ["Public for", r.daysPublic === null ? "n/a" : `${int(r.daysPublic)} day${r.daysPublic === 1 ? "" : "s"}`], ["Signatures", `${r.signedExact ? "" : "≈"}${int(r.signed)}`]]
     : r.kind === "enshrinc_vault" ? [["Value", usdText(r.usd)], ["ed25519 key", "none"], ["Guarded by", "SHRINCS"]]
     : [["Value", usdText(r.usd)], r.kind === "program" ? ["Signs for it", "its code"] : ["Private key", "none"], ["Type", r.kind === "program" ? "Program" : "PDA"]];
   const note = r.kind === "wallet"

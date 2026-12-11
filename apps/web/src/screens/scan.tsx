@@ -30,7 +30,7 @@ function Gauge({ score, level }: { score: number; level: ScanReport["level"] }) 
   return (
     <div className="relative mx-auto w-full max-w-[260px]">
       <svg viewBox="0 0 200 180" className="w-full" role="img" aria-label={`Quantum exposure score ${score} out of 100, ${LEVEL[level].text}`}>
-        <path d={arc(start, start + sweep)} className="stroke-app-ground" strokeWidth="16" fill="none" strokeLinecap="round" />
+        <path d={arc(start, start + sweep)} stroke="currentColor" className="text-black/10 dark:text-white/10" strokeWidth="16" fill="none" strokeLinecap="round" />
         {fill > 0.5 && <path d={arc(start, start + fill)} stroke={LEVEL[level].color} strokeWidth="16" fill="none" strokeLinecap="round" />}
       </svg>
       <div className="absolute inset-x-0 top-[34%] text-center">
@@ -127,7 +127,7 @@ export default function Scan({ initial, network }: { initial: string; network: s
 function Result({ r, card, url, network }: { r: ScanReport; card: string | null; url: string; network: string }) {
   const stats: [string, string, string?][] = [
     ["Value behind the key", usd(r.usd), `${r.sol.toLocaleString("en-US", { maximumFractionDigits: 4 })} SOL + priced tokens`],
-    ["On display for", r.daysPublic === null ? "n/a" : `${int(r.daysPublic)} days`, r.firstSeen ? `First seen ${new Date(r.firstSeen * 1000).toLocaleDateString()}` : "No transactions yet"],
+    ["On display for", r.daysPublic === null ? "n/a" : `${int(r.daysPublic)} day${r.daysPublic === 1 ? "" : "s"}`, r.firstSeen ? `First seen ${new Date(r.firstSeen * 1000).toLocaleDateString()}` : "No transactions yet"],
     ["Transactions", `${int(r.txCount)}${r.txCountCapped ? "+" : ""}`, "that mention this address"],
     ["Signed by this key", r.kind === "wallet" ? `${r.signedExact ? "" : "≈"}${int(r.signed)}` : "none", r.kind === "wallet" ? (r.signedExact ? "every transaction checked" : `estimated from the newest ${r.sampled}`) : r.kind === "program" ? "run by its code" : "no private key"],
   ];
@@ -162,7 +162,7 @@ function Result({ r, card, url, network }: { r: ScanReport; card: string | null;
         </div>
         <p className="mt-3 text-caption-1-regular text-text-tertiary">Value counts on a log scale up to $1M, time on display up to 2 years, signatures up to 1,000. Program-derived addresses have no private key and score 0. Updated every 15 minutes.</p>
       </Tray>
-      <div className="flex flex-col gap-4">
+      <div className="order-first flex flex-col gap-4 lg:order-none">
         <Tray>
           <Gauge score={r.score} level={r.level} />
           <div className="mt-4 flex flex-col gap-2">
