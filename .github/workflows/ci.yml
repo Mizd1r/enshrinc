@@ -34,6 +34,24 @@ jobs:
           curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar -xz gitleaks
           ./gitleaks git --redact -v .
 
+  authorship:
+    name: Commit authorship (Enshrinc only, no co-author trailers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # PR head, not GitHub's synthetic merge commit
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check every commit
+        run: |
+          want="Enshrinc <323528710+Mizd1r@users.noreply.github.com>"
+          bad=$(git log HEAD --format='%H%x09%an <%ae>%x09%cn <%ce>' | awk -F'\t' -v w="$want" '$2!=w || $3!=w')
+          trailers=$(git log HEAD --format='%H%n%B' | grep -iE '^[[:space:]]*co-authored-by:' || true)
+          if [ -n "$bad" ]; then echo "::error::Commits not authored/committed by $want:"; echo "$bad"; fi
+          if [ -n "$trailers" ]; then echo "::error::Co-Authored-By trailers found:"; git log HEAD --format='%H %s' --grep='co-authored-by' -i; fi
+          [ -z "$bad$trailers" ]
+
   verifier:
     name: SHRINCS verifier (Rust + WASM)
     runs-on: ubuntu-latest
