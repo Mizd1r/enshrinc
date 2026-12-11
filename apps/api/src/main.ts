@@ -11,7 +11,7 @@ import { Monitor, instrumentRpc } from "./monitor.ts";
 import { SettingsStore } from "./settings.ts";
 import { jupiterMarket } from "./market.ts";
 import { jupiterRouter } from "./router.ts";
-import { pumpRouter, routerChain } from "./pump.ts";
+import { pumpRouter, routerChain, withPumpPrices } from "./pump.ts";
 import { Auth, privyClient } from "./auth.ts";
 import { Indexer } from "./indexer.ts";
 import { HeliusWebhook } from "./helius.ts";
@@ -26,7 +26,7 @@ const kv = env.redisUrl ? redisKV(env.redisUrl) : memoryKV();
 const chain = makeChain(env.rpcUrl, env.relayerSecret, env.programId);
 const c: Ctx = {
   env, db, kv, chain, relay: new Relay(chain, db, kv, env.jitoUrls), settings: new SettingsStore(db),
-  market: jupiterMarket(env.jupiterBase, env.jupiterKey, kv), 
+  market: withPumpPrices(jupiterMarket(env.jupiterBase, env.jupiterKey, kv), chain.conn, kv),
   router: routerChain(pumpRouter(chain.conn, chain.relayer.publicKey), jupiterRouter(env.jupiterBase, env.jupiterKey, chain.conn)),
  
   auth: new Auth(db, env, env.privyAppId ? privyClient(env) : null), shrincs: await loadShrincs(readFileSync(env.wasmPath)),

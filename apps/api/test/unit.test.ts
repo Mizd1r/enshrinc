@@ -449,3 +449,29 @@ test("lend: create_mandate signs key, payout, amount, share and rules", () => {
   assert.equal(ix.data[0], IX.MANDATE_CREATE);
   assert.deepEqual(Uint8Array.from(ix.data.subarray(1)), m.slice(73));
 });
+
+test("withPumpPrices: keeps Jupiter prices, prices unpriced pump coins from curve reserves, caches misses", async () => {
+  const { withPumpPrices, pumpPdas, DISC, CURVE } = await import("../src/pump.ts");
+  const { memoryKV } = await import("../src/kv.ts");
+  const { PublicKey, Keypair } = await import("@solana/web3.js");
+  const SOL = "So11111111111111111111111111111111111111112";
+  const priced = Keypair.generate().publicKey.toBase58(), fresh = Keypair.generate().publicKey, none = Keypair.generate().publicKey.toBase58();
+  const curve = Buffer.alloc(CURVE.LEN); Buffer.from(DISC.CURVE).copy(curve, 0);
+  curve.writeBigUInt64LE(30_000_000_000n, CURVE.VQ); curve.writeBigUInt64LE(1_000_000_000_000_000n, CURVE.VT); // 30 SOL / 1e9 tokens
+  const mintData = Buffer.alloc(82); mintData[44] = 6;
+  let rpc = 0;
+  const conn: any = {
+    async getMultipleAccountsInfo(keys: any[]) { rpc++; return keys.map((k) => k.equals(pumpPdas.curve(fresh)) ? { owner: new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"), data: curve } : null); },
+    async getAccountInfo(k: any) { rpc++; return k.equals(fresh) ? { data: mintData } : null; },
+  };
+  const inner = { prices: async (m: string[]) => new Map(m.filter((x) => x === SOL || x === priced).map((x) => [x, x === SOL ? 100 : 2])) };
+  const m = withPumpPrices(inner, conn, memoryKV());
+  const p = await m.prices([priced, fresh.toBase58(), none]);
+  assert.equal(p.get(priced), 2);
+  assert.ok(Math.abs(p.get(fresh.toBase58())! - 30 / 1e9 * 100) < 1e-15);
+  assert.equal(p.has(none), false);
+  assert.equal(p.has(SOL), false);
+  const before = rpc;
+  await m.prices([fresh.toBase58(), none]);
+  assert.equal(rpc, before, "cached");
+});

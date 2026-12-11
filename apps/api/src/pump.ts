@@ -200,3 +200,53 @@ export class NoAllowedRoute extends Error {
     super("This token is not on a pump.fun route the key allows");
   }
 }
+
+/**
+ * Prices for fresh pump.fun coins: Jupiter Price v3 has no `usdPrice` for a coin for a while
+ * after launch. For mints Jupiter didn't price, take the spot price from the bonding curve /
+ * canonical PumpSwap pool reserves (virtual reserves, fees excluded) × the SOL price.
+ * Cached 20 s (misses 60 s); at most PRICE_FALLBACK_MAX lookups per call to bound RPC load.
+ */
+const PRICE_FALLBACK_MAX = 8;
+export function withPumpPrices<M extends { prices(mints: string[]): Promise<Map<string, number>> }>(
+  inner: M, conn: Connection, kv: { get(k: string): Promise<string | null>; set(k: string, v: string, ttl?: number): Promise<void> },
+): M {
+  const decimals = new Map<string, number>();
+  async function spotSol(mint: string): Promise<number | null> {
+    const key = new PublicKey(mint);
+    const v = await findVenue(conn, key);
+    if (!v || v.tokRes <= 0n) return null;
+    let dec = decimals.get(mint);
+    if (dec === undefined) {
+      const m = await conn.getAccountInfo(key, "confirmed");
+      if (!m || m.data.length < 45) return null;
+      dec = m.data[44];
+      decimals.set(mint, dec);
+    }
+    return (Number(v.solRes) / 1e9) / (Number(v.tokRes) / 10 ** dec);
+  }
+  const prices = async (mints: string[]) => {
+    const uniq = [...new Set(mints)];
+    const sol = WSOL_MINT.toBase58();
+    const want = uniq.includes(sol) ? uniq : [...uniq, sol];
+    const out = await inner.prices(want).catch(() => new Map<string, number>());
+    const solUsd = out.get(sol);
+    if (!uniq.includes(sol)) out.delete(sol);
+    if (!solUsd) return out;
+    let n = 0;
+    for (const m of uniq) {
+      if (out.has(m) || m === sol) continue;
+      const ck = `pumpprice:${m}`;
+      const c = await kv.get(ck);
+      if (c !== null) { if (c !== "") out.set(m, Number(c) * solUsd); continue; }
+      if (n++ >= PRICE_FALLBACK_MAX) continue;
+      let p: number | null = null;
+      try { p = await spotSol(m); } catch { p = null; }
+      const ok = p !== null && Number.isFinite(p) && p > 0;
+      await kv.set(ck, ok ? String(p) : "", ok ? 20 : 60);
+      if (ok) out.set(m, p! * solUsd);
+    }
+    return out;
+  };
+  return { ...inner, prices };
+}
