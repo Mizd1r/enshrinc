@@ -64,7 +64,7 @@ export function Why() {
       <div className="grid grid-cols-2 md:grid-cols-5">
         {facts.map((x, k) => (
           <button key={x.name} onClick={() => setI(k)} aria-pressed={i === k}
-            className={cn('group flex h-[88px] items-center justify-center gap-2.5 transition-colors', k > 0 && 'border-l border-line', k >= 2 && 'border-t border-line md:border-t-0', k === 2 && 'border-l-0 md:border-l', k === 4 && 'col-span-2 border-l-0 md:col-span-1 md:border-l', i === k ? 'bg-white text-ink' : 'text-[#a3a3a3] hover:text-[#525252]')}>
+            className={cn('group flex h-[88px] items-center justify-center gap-2.5 transition-colors', k > 0 && 'border-l border-line', k >= 2 && 'border-t border-line md:border-t-0', k === 2 && 'border-l-0 md:border-l', k === 4 && 'col-span-2 border-l-0 md:col-span-1 md:border-l', i === k ? 'bg-white text-ink' : 'text-[#6b6b6b] hover:text-[#404040]')}>
             <x.icon className={cn('size-6 stroke-[1.6]', i === k && 'text-brand')} />
             <span className="text-[17px] font-medium tracking-[-.01em]">{x.name}</span>
           </button>

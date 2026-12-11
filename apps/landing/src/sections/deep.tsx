@@ -76,8 +76,8 @@ export function SessionKeys() {
           <Reveal kind="up" delay={0.3}><p className="mt-4 max-w-[440px] text-[16px] leading-6 text-soft">Sign a fast ed25519 session key once with your quantum-safe key. The program checks its rules on every swap, and everything it buys goes back into your vault.</p></Reveal>
           <ul className="mt-8 space-y-3">
             {rules.map((r, i) => (
-              <Reveal kind="left" key={r} delay={0.35 + i * 0.07}>
-                <li className="flex items-start gap-3 text-[15px] leading-6 text-ink"><Check className="mt-1 size-4 shrink-0 text-brand" />{r}</li>
+              <Reveal as="li" kind="left" key={r} delay={0.35 + i * 0.07} className="flex items-start gap-3 text-[15px] leading-6 text-ink">
+                <Check className="mt-1 size-4 shrink-0 text-brand" />{r}
               </Reveal>
             ))}
           </ul>

@@ -1,4 +1,4 @@
-import { Children, createElement, isValidElement, type CSSProperties, type ElementType, type ReactNode } from 'react'
+import { createElement, type CSSProperties, type ElementType, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { useInViewOnce, useSeen } from '@/lib/inview'
 
@@ -66,11 +66,6 @@ export function Words({ text, className, as = 'h2', delay = 0 }: { text: string;
       </span>
     )).flatMap((el, i) => (i < words.length - 1 ? [el, ' '] : [el])),
   )
-}
-
-/** Stagger direct children: each gets --i for CSS delays. */
-export function Stagger({ children }: { children: ReactNode }) {
-  return <>{Children.map(children, (c, i) => (isValidElement(c) ? <span className="contents" style={{ '--i': i } as CSSProperties}>{c}</span> : c))}</>
 }
 
 /** Section head: "// EYEBROW", display title, muted lede. */
