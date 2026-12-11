@@ -12,7 +12,7 @@ import { minOutFor } from "./router.ts";
 import { NoAllowedRoute } from "./pump.ts";
 import { logError } from "./db.ts";
 import {
-  ata, createAtaIdempotent, decodeSession, dailyLeft, MODE, ROUTE, SIDE, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, WSOL_MINT, VAULT,
+  ata, createAtaIdempotent, decodeSession, decodeLaunch, isLaunchVault, launchLeftToday, dailyLeft, MODE, ROUTE, SIDE, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, WSOL_MINT, VAULT,
 } from "../../../packages/enshrinc-sdk/src/index.ts";
 
 const day = () => Math.floor(Date.now() / 86_400_000);
@@ -57,6 +57,19 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
     throw ruleViolation("route_not_allowed", "The key does not allow this route");
   }
   const tokenProgram = mintInfo.owner;
+  // a vault that launched a coin through Enshrinc Launch carries the mint's launch PDA; its own
+  // coin's sells are limited per day (checked here for a readable error, enforced on chain)
+  const launched = !!vaultInfo && isLaunchVault(vaultInfo.data);
+  if (launched && side === SIDE.SELL) {
+    const li = await c.chain.conn.getAccountInfo(P.launchPda(mint), "confirmed");
+    if (li && li.owner.equals(P.programId)) {
+      const l = decodeLaunch(li.data);
+      if (l.vault.equals(vault)) {
+        const left = launchLeftToday(l, BigInt(new DataView(mintInfo.data.buffer, mintInfo.data.byteOffset).getBigUint64(36, true)), now);
+        if (amountIn > left) throw ruleViolation("launch_limit", `Your launch rules allow selling ${left.toString()} more raw units today`, { left: left.toString() });
+      }
+    }
+  }
   const vaultToken = ata(vault, mint, tokenProgram);
   if (side === SIDE.SELL) {
     const bal = await c.chain.conn.getTokenAccountBalance(vaultToken).catch(() => null);
@@ -78,7 +91,7 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
   const t = await userTier(c, u);
   const ix = P.sessionSwap({
     sessionKey: key, relayer: c.chain.relayer.publicKey, treasury: await treasury(c), vault, vaultToken, mint, side, route: rt.route,
-    feeBps: t.tier.feeBps, amountIn, minOut, quoteOut: rt.quoteOut, routeKeys: rt.routeKeys, routeData: rt.routeData,
+    feeBps: t.tier.feeBps, amountIn, minOut, quoteOut: rt.quoteOut, routeKeys: rt.routeKeys, routeData: rt.routeData, launched,
   });
   const ataIx = createAtaIdempotent(c.chain.relayer.publicKey, vault, mint, tokenProgram);
   const m = await compile(c.chain, [ataIx, ...(rt.pre ?? []), ix], { cu: rt.cu, priority: s.relayer.priorityMicroLamports, luts: rt.luts });

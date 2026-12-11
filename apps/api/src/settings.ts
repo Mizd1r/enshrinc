@@ -139,7 +139,7 @@ export function validate(key: keyof Settings, v: any) {
       break;
     case "launch":
       only(["buybackPct"]);
-      if (!Number.isInteger(v.buybackPct) || v.buybackPct < 0 || v.buybackPct > 100) fail("launch.buybackPct 0..100");
+      if (!Number.isInteger(v.buybackPct) || v.buybackPct < 0 || v.buybackPct > 50) fail("launch.buybackPct 0..50 (on-chain cap 50%)");
       break;
     case "alerts":
       only(Object.keys(DEFAULTS.alerts));

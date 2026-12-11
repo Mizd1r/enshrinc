@@ -12,7 +12,7 @@ import {
 } from "@solana/web3.js";
 import bs58 from "bs58";
 import {
-  Enshrinc, actionInstruction, ata, createAtaIdempotent, sha, SESSION, SIGBUF, type OwnerAction,
+  Enshrinc, actionInstruction, isLaunchVault, ata, createAtaIdempotent, sha, SESSION, SIGBUF, type OwnerAction,
 } from "../../../../packages/enshrinc-sdk/src/index.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -41,7 +41,8 @@ export async function buildSelfPaid(conn: Connection, P: Enshrinc, o: {
   }
   first.push(P.openSigBuffer(payer, vault, sha(o.message), o.sig.length, o.leaf, o.leaf === null ? undefined : payer));
   const writes = P.writeSigBuffer(payer, vault, o.sig);
-  const act = actionInstruction(P, payer, vault, a);
+  const launched = a.kind === "withdraw_spl" && isLaunchVault((await conn.getAccountInfo(vault, "confirmed"))?.data ?? new Uint8Array());
+  const act = actionInstruction(P, payer, vault, a, payer, launched);
   const cu = o.leaf !== null ? 150_000 : 700_000;
   const { blockhash } = await conn.getLatestBlockhash("confirmed");
   const build = (ixs: TransactionInstruction[], units: number) => new VersionedTransaction(new TransactionMessage({

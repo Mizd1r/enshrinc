@@ -12,13 +12,13 @@ import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import type { Ctx } from "./ctx.ts";
 import type { User } from "./auth.ts";
 import { kvJson } from "./kv.ts";
-import { ApiError, bad, notFound, limited } from "./errors.ts";
+import { ApiError, bad, notFound, limited, ruleViolation } from "./errors.ts";
 import { ownedVault, vaultState, sessions } from "./vaults.ts";
 import { userTier } from "./tiers.ts";
 import { compile, feeEstimate, type PendingTx } from "./chain.ts";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 import {
-  actionFromJson, actionMessage, actionInstruction, createAtaIdempotent, ata, sha, DOMAIN, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, MAX_SIG_LEN, SESSION,
+  actionFromJson, actionMessage, actionInstruction, isLaunchVault, decodeLaunch, launchLeftToday, createAtaIdempotent, ata, sha, DOMAIN, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, MAX_SIG_LEN, SESSION,
   type OwnerAction,
 } from "../../../packages/enshrinc-sdk/src/index.ts";
 
@@ -66,6 +66,16 @@ export async function prepare(c: Ctx, u: User, body: { vault: string; action: an
     if (!mi || !(mi.owner.equals(TOKEN_PROGRAM) || mi.owner.equals(TOKEN_2022_PROGRAM))) throw bad("Unknown token mint");
     a.tokenProgram = mi.owner;
     body.action = { ...body.action, tokenProgram: mi.owner.toBase58() };
+    // Enshrinc Launch rules of the coin this vault launched (readable error; the program enforces them)
+    const li = await c.chain.conn.getAccountInfo(c.chain.program.launchPda(a.mint), "confirmed");
+    if (li && li.owner.equals(c.chain.program.programId) && li.data[0] === 5) {
+      const l = decodeLaunch(li.data);
+      if (l.vault.toBase58() === body.vault) {
+        if (l.noWithdraw) throw ruleViolation("launch_locked", "You locked withdrawals of this coin when you launched it. You can still sell it within your daily limit.");
+        const left = launchLeftToday(l, mi.data.readBigUInt64LE(36), Math.floor(Date.now() / 1000));
+        if (a.amount > left) throw ruleViolation("launch_limit", `Your launch rules allow moving ${left.toString()} more raw units of this coin today`, { left: left.toString() });
+      }
+    }
   }
   if (a.kind === "create_session") {
     const [t, list] = await Promise.all([userTier(c, u), sessions(c, body.vault)]);
@@ -167,7 +177,8 @@ export async function finish(c: Ctx, u: User, job: ActionJob) {
   };
   for (const w of writes.slice(0, -1)) await sendOwn([w], { ...o, cu: 20_000, kind: "action_upload" });
   const last = writes[writes.length - 1];
-  const act = actionInstruction(P, relayer, vault, a);
+  const launched = a.kind === "withdraw_spl" && isLaunchVault((await c.chain.conn.getAccountInfo(vault, "confirmed"))?.data ?? new Uint8Array());
+  const act = actionInstruction(P, relayer, vault, a, relayer, launched);
   const extra = a.kind === "create_session" ? await c.chain.conn.getMinimumBalanceForRentExemption(SESSION.LEN) : 0;
   const cu = job.mode === "stateful" ? 150_000 : 700_000;
   // last chunk + action in one tx when it fits, otherwise two txs (the buffer keeps the signature)
@@ -192,10 +203,15 @@ export async function submitParked(c: Ctx, u: User, id: string, input: { signedT
     const { checkSwapSubmit } = await import("./swap.ts");
     await checkSwapSubmit(c, u, p);
   }
+  if (p.kind === "launch") {
+    const { checkLaunchSubmit } = await import("./launch.ts");
+    await checkLaunchSubmit(c, p);
+  }
   const free = p.kind === "action_open" && isWithdraw((p.meta.job as ActionJob).action.kind);
   await c.relay.reserve(p.estimateLamports, free ? NO_CAP : s.relayer.dailyBudgetLamports);
   const sig = await c.relay.send(tx, { kind: p.kind, vault: p.vault, userId: u.id, reserved: p.estimateLamports });
   if (p.vault) c.poke(p.vault);
+  if (p.kind === "launch") await (await import("./launch.ts")).recordLaunch(c, p, sig);
   if (p.kind === "action_open") return { openSignature: sig, ...(await finish(c, u, p.meta.job as ActionJob)) };
   return { signature: sig };
 }

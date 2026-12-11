@@ -35,3 +35,4 @@ tests/fork/fixtures/
 
 # admin guide for the operator (internal)
 docs/ADMIN.ru.md
+docs/design/

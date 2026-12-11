@@ -211,8 +211,15 @@ export class Monitor {
   }
 
   start(everyMs = 60_000) {
+    let n = 0;
     const tick = async () => {
       await this.check().catch((e) => this.c.db.query("INSERT INTO app_errors(source, message) VALUES ('monitor', $1)", [String(e?.message ?? e).slice(0, 500)]).catch(() => {}));
+      // Enshrinc Launch: buy back and burn $ENSHRINC with accumulated creator-fee shares (every ~10 min)
+      if (n++ % 10 === 9) {
+        const { buybackTick } = await import("./launch.ts");
+        await buybackTick(this.c, { minLamports: 50_000_000, maxLamports: 1_000_000_000 })
+          .catch((e) => this.c.db.query("INSERT INTO app_errors(source, message) VALUES ('buyback', $1)", [String(e?.message ?? e).slice(0, 500)]).catch(() => {}));
+      }
       this.timer = setTimeout(tick, everyMs);
     };
     this.timer = setTimeout(tick, 5000);

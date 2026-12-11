@@ -27,6 +27,7 @@ export const IX = {
   INIT_CONFIG: 0, SET_CONFIG: 1, CREATE_VAULT: 2, OPEN_SIG_BUFFER: 3, WRITE_SIG_BUFFER: 4, CLOSE_SIG_BUFFER: 5,
   WITHDRAW_SOL: 6, WITHDRAW_SPL: 7, CREATE_SESSION: 8, UPDATE_SESSION: 9, REVOKE_SESSION: 10,
   REVOKE_SESSION_GUARDIAN: 11, SESSION_SWAP: 12,
+  LAUNCH_CREATE: 13, LAUNCH_TIGHTEN: 14, LAUNCH_CLAIM: 15, LAUNCH_ADMIN: 16, BUYBACK_BURN: 17,
 } as const;
 export const CFG_FIELD = { ADMIN: 0, TREASURY: 1, RELAYER: 2, PAUSED: 3 } as const;
 export const ACTION = { WITHDRAW_SOL: 1, WITHDRAW_SPL: 2, CREATE_SESSION: 3, UPDATE_SESSION: 4, REVOKE_SESSION: 5 } as const;
@@ -48,6 +49,8 @@ export const ERRORS: Record<number, string> = {
   27: "Fee above cap", 28: "Route touches a protected account", 29: "Router spent more than allowed",
   30: "Token account was tampered with", 31: "Bad PDA", 32: "Math overflow",
   33: "This pump.fun / PumpSwap route is not supported for this token",
+  34: "Launch rules: token withdrawals are locked for this coin", 35: "Launch rules: daily sell limit reached",
+  36: "Launch rules can only be tightened", 37: "Launch: the coin's creator is not this wallet",
 };
 
 /** Direct routes: worst-case venue fee the program allows for (state.rs VENUE_FEE_CAP_BPS). */
@@ -70,7 +73,8 @@ export function venueIdealOut(side: number, solRes: bigint, tokRes: bigint, amou
 }
 
 const enc = new TextEncoder();
-const SEED = { CONFIG: enc.encode("config"), VAULT: enc.encode("vault"), SIGBUF: enc.encode("sigbuf"), SESSION: enc.encode("session"), WSOL: enc.encode("wsol") };
+const SEED = { CONFIG: enc.encode("config"), VAULT: enc.encode("vault"), SIGBUF: enc.encode("sigbuf"), SESSION: enc.encode("session"), WSOL: enc.encode("wsol"),
+  LAUNCH: enc.encode("launch"), LAUNCH_CFG: enc.encode("launch_cfg"), BUYBACK: enc.encode("buyback"), BUYBACK_WSOL: enc.encode("buyback_wsol") };
 
 // ---------- bytes ----------
 export const u16 = (n: number) => { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, n, true); return b; };
@@ -85,12 +89,18 @@ export const sha = (...p: Uint8Array[]) => sha256(cat(...p));
 
 // ---------- layouts (offsets from state.rs) ----------
 export const CONFIG = { LEN: 128, PAUSED: 2, ADMIN: 8, TREASURY: 40, RELAYER: 72 };
-export const VAULT = { LEN: 144, SCHEME: 2, SF_SHAPE: 3, SF_DEPTH: 4, NONCE: 8, NEXT_LEAF: 16, ID: 24, PUBKEY: 56, GUARDIAN: 104 };
+export const VAULT = { LEN: 144, SCHEME: 2, SF_SHAPE: 3, SF_DEPTH: 4, NONCE: 8, NEXT_LEAF: 16, ID: 24, PUBKEY: 56, GUARDIAN: 104, LAUNCHES: 136, BUYBACK_CAP: 138 };
+/** Enshrinc Launch accounts (state.rs `launch`, `launch_cfg`). */
+export const LAUNCH = { LEN: 104, NO_WITHDRAW: 2, SELL_BPS: 4, VAULT: 8, MINT: 40, CREATED_AT: 72, DAY: 80, OUT_TODAY: 88, OUT_TOTAL: 96 };
+export const LAUNCH_CFG = { LEN: 48, BUYBACK_BUMP: 2, BPS: 4, MINT: 8 };
+export const MAX_BUYBACK_BPS = 5000;
+/** pump.fun `create_v2` / `collect_creator_fee` (what launch_create / launch_claim call). */
+export const PUMP_CREATE_V2 = [214, 144, 76, 236, 95, 139, 49, 180];
 export const SIGBUF = { HDR: 112 };
 export const RULES = { MINTS: 29, MAX_LEN: 29 + 32 * MAX_MINTS };
 const S_RULES = 2;
 export const SESSION = { RULES: S_RULES, VAULT: S_RULES + RULES.MAX_LEN, get KEY() { return this.VAULT + 32; }, get RENT_PAYER() { return this.KEY + 32; }, get DAY() { return this.RENT_PAYER + 32; }, get SPENT_TODAY() { return this.DAY + 8; }, get VOLUME() { return this.SPENT_TODAY + 8; }, get TRADES() { return this.VOLUME + 8; }, get LEN() { return this.TRADES + 8; } };
-export const DISC = { CONFIG: 1, VAULT: 2, SIGBUF: 3, SESSION: 4 };
+export const DISC = { CONFIG: 1, VAULT: 2, SIGBUF: 3, SESSION: 4, LAUNCH: 5, LAUNCH_CFG: 6 };
 
 export interface Rules {
   mode: number; // MODE.ALLOWLIST | MODE.ANY
@@ -130,6 +140,10 @@ export class Enshrinc {
   sigbufPda(vault: PublicKey, authority: PublicKey) { return PublicKey.findProgramAddressSync([SEED.SIGBUF, vault.toBytes(), authority.toBytes()], this.programId)[0]; }
   sessionPda(vault: PublicKey, key: PublicKey) { return PublicKey.findProgramAddressSync([SEED.SESSION, vault.toBytes(), key.toBytes()], this.programId)[0]; }
   wsolPda(vault: PublicKey) { return PublicKey.findProgramAddressSync([SEED.WSOL, vault.toBytes()], this.programId); }
+  launchPda(mint: PublicKey) { return PublicKey.findProgramAddressSync([SEED.LAUNCH, mint.toBytes()], this.programId)[0]; }
+  launchCfgPda() { return PublicKey.findProgramAddressSync([SEED.LAUNCH_CFG], this.programId)[0]; }
+  buybackPda() { return PublicKey.findProgramAddressSync([SEED.BUYBACK], this.programId)[0]; }
+  buybackWsolPda() { return PublicKey.findProgramAddressSync([SEED.BUYBACK_WSOL], this.programId); }
 
   /** The exact bytes a SHRINCS key signs: program_id ‖ vault ‖ action ‖ nonce ‖ params. */
   message(vault: PublicKey, action: number, nonce: bigint, ...params: Uint8Array[]) {
@@ -182,10 +196,12 @@ export class Enshrinc {
     return this.ix([M(vault, false, true), M(this.sigbufPda(vault, authority), false, true), M(authority, false, true), M(to, false, true)],
       cat(Uint8Array.from([IX.WITHDRAW_SOL]), u64(amount)));
   }
-  withdrawSpl(authority: PublicKey, vault: PublicKey, from: PublicKey, mint: PublicKey, dest: PublicKey, amount: bigint, tokenProgram = TOKEN_PROGRAM) {
+  /** `launched`: the vault launched a coin (VAULT.LAUNCHES), so the mint's launch PDA goes along. */
+  withdrawSpl(authority: PublicKey, vault: PublicKey, from: PublicKey, mint: PublicKey, dest: PublicKey, amount: bigint, tokenProgram = TOKEN_PROGRAM, launched = false) {
     const M = Enshrinc.m;
     return this.ix([M(vault, false, true), M(this.sigbufPda(vault, authority), false, true), M(authority, false, true), M(from, false, true),
-      M(mint, false, false), M(dest, false, true), M(tokenProgram, false, false)], cat(Uint8Array.from([IX.WITHDRAW_SPL]), u64(amount)));
+      M(mint, false, false), M(dest, false, true), M(tokenProgram, false, false), ...(launched ? [M(this.launchPda(mint), false, true)] : [])],
+      cat(Uint8Array.from([IX.WITHDRAW_SPL]), u64(amount)));
   }
   createSession(authority: PublicKey, vault: PublicKey, key: PublicKey, r: Rules) {
     const M = Enshrinc.m;
@@ -216,6 +232,8 @@ export class Enshrinc {
     sessionKey: PublicKey; relayer: PublicKey; treasury: PublicKey; vault: PublicKey; vaultToken: PublicKey; mint: PublicKey;
     side: number; route: number; feeBps: number; amountIn: bigint; minOut: bigint; quoteOut: bigint;
     routeKeys: AccountMeta[]; routeData: Uint8Array;
+    /** The vault launched a coin: the mint's launch PDA goes at index 13. */
+    launched?: boolean;
   }) {
     const M = Enshrinc.m;
     const [wsol, wsolBump] = this.wsolPda(a.vault);
@@ -225,11 +243,62 @@ export class Enshrinc {
       M(a.sessionKey, true, false), M(a.relayer, true, true), M(this.configPda(), false, false), M(a.vault, false, true),
       M(this.sessionPda(a.vault, a.sessionKey), false, true), M(wsol, false, true), M(WSOL_MINT, false, false), M(a.vaultToken, false, true),
       M(a.mint, false, false), M(a.treasury, false, true), M(TOKEN_PROGRAM, false, false), M(SystemProgram.programId, false, false), M(router, false, false),
+      ...(a.launched ? [M(this.launchPda(a.mint), false, true)] : []),
       // the vault signs inside our CPI, never at the top level
       ...a.routeKeys.map((k) => ({ ...k, isSigner: k.pubkey.equals(a.vault) ? false : k.isSigner })),
     ];
     return this.ix(keys, cat(Uint8Array.from([IX.SESSION_SWAP, a.side, a.route]), u16(a.feeBps), u64(a.amountIn), u64(a.minOut), u64(a.quoteOut),
       Uint8Array.from([wsolBump]), a.routeData));
+  }
+
+  // ---------- Enshrinc Launch ----------
+  /**
+   * Launch a pump.fun coin with the vault as creator. `createKeys`/`createData` = the 16
+   * pump `create_v2` accounts (user = the vault's temp PDA ["wsol", vault]) and its data.
+   */
+  launchCreate(a: { sessionKey: PublicKey; relayer: PublicKey; vault: PublicKey; mint: PublicKey; budget: bigint; sellBps: number; noWithdraw: boolean; createKeys: AccountMeta[]; createData: Uint8Array }) {
+    const M = Enshrinc.m;
+    const [payer, bump] = this.wsolPda(a.vault);
+    const keys = [
+      M(a.sessionKey, true, false), M(a.relayer, true, true), M(this.configPda(), false, false), M(a.vault, false, true),
+      M(this.sessionPda(a.vault, a.sessionKey), false, true), M(payer, false, true), M(this.launchPda(a.mint), false, true),
+      M(this.launchCfgPda(), false, false), M(SystemProgram.programId, false, false), M(PUMP_FUN, false, false),
+      ...a.createKeys.map((k) => ({ ...k, isSigner: k.pubkey.equals(payer) ? false : k.isSigner })),
+    ];
+    return this.ix(keys, cat(Uint8Array.from([IX.LAUNCH_CREATE, bump]), u64(a.budget), u16(a.sellBps), Uint8Array.from([a.noWithdraw ? 1 : 0]), a.createData));
+  }
+  launchTighten(guardian: PublicKey, vault: PublicKey, mint: PublicKey, sellBps: number, noWithdraw: boolean) {
+    const M = Enshrinc.m;
+    return this.ix([M(guardian, true, false), M(vault, false, false), M(this.launchPda(mint), false, true)],
+      cat(Uint8Array.from([IX.LAUNCH_TIGHTEN]), u16(sellBps), Uint8Array.from([noWithdraw ? 1 : 0])));
+  }
+  /** Permissionless: pump creator fees -> vault, buyback share -> buyback PDA. */
+  launchClaim(vault: PublicKey) {
+    const M = Enshrinc.m;
+    const ev = PublicKey.findProgramAddressSync([enc.encode("__event_authority")], PUMP_FUN)[0];
+    const cv = PublicKey.findProgramAddressSync([enc.encode("creator-vault"), vault.toBytes()], PUMP_FUN)[0];
+    return this.ix([M(vault, false, true), M(this.launchCfgPda(), false, false), M(this.buybackPda(), false, true), M(cv, false, true),
+      M(SystemProgram.programId, false, false), M(ev, false, false), M(PUMP_FUN, false, false)], Uint8Array.from([IX.LAUNCH_CLAIM]));
+  }
+  /** Admin: buyback share (bps, <= MAX_BUYBACK_BPS) and the $ENSHRINC mint (set once; null = unchanged). */
+  launchAdmin(admin: PublicKey, bps: number, mint: PublicKey | null) {
+    const M = Enshrinc.m;
+    return this.ix([M(admin, true, true), M(this.configPda(), false, false), M(this.launchCfgPda(), false, true), M(this.buybackPda(), false, true),
+      M(SystemProgram.programId, false, false)], cat(Uint8Array.from([IX.LAUNCH_ADMIN]), u16(bps), mint ? mint.toBytes() : new Uint8Array(32)));
+  }
+  /** Relayer: buy $ENSHRINC with buyback SOL on the curve / PumpSwap and burn it. */
+  buybackBurn(a: { relayer: PublicKey; mint: PublicKey; mintTokenProgram: PublicKey; route: number; amountIn: bigint; minOut: bigint; routeKeys: AccountMeta[]; routeData: Uint8Array }) {
+    const M = Enshrinc.m;
+    const bb = this.buybackPda();
+    const [bw, wb] = this.buybackWsolPda();
+    const router = routeProgram(a.route);
+    if (!router || a.route === ROUTE.JUPITER) throw new Error("buyback route: pump.fun or PumpSwap");
+    return this.ix([
+      M(a.relayer, true, true), M(this.configPda(), false, false), M(this.launchCfgPda(), false, false), M(bb, false, true), M(bw, false, true),
+      M(WSOL_MINT, false, false), M(ata(bb, a.mint, a.mintTokenProgram), false, true), M(a.mint, false, true), M(a.mintTokenProgram, false, false),
+      M(TOKEN_PROGRAM, false, false), M(SystemProgram.programId, false, false), M(router, false, false),
+      ...a.routeKeys.map((k) => ({ ...k, isSigner: k.pubkey.equals(bb) ? false : k.isSigner })),
+    ], cat(Uint8Array.from([IX.BUYBACK_BURN, a.route]), u64(a.amountIn), u64(a.minOut), Uint8Array.from([wb]), a.routeData));
   }
 }
 
@@ -251,6 +320,26 @@ export function decodeSession(d: Uint8Array): SessionState {
   const S = SESSION;
   return { rules: decodeRules(d.slice(S.RULES, S.RULES + RULES.MAX_LEN)), vault: new PublicKey(d.slice(S.VAULT, S.VAULT + 32)), key: new PublicKey(d.slice(S.KEY, S.KEY + 32)),
     rentPayer: new PublicKey(d.slice(S.RENT_PAYER, S.RENT_PAYER + 32)), day: rdU64(d, S.DAY), spentToday: rdU64(d, S.SPENT_TODAY), volume: rdU64(d, S.VOLUME), trades: rdU64(d, S.TRADES) };
+}
+export const isLaunchVault = (d: Uint8Array) => d.length >= VAULT.LEN && d[VAULT.LAUNCHES] !== 0;
+export interface LaunchState { noWithdraw: boolean; sellBps: number; vault: PublicKey; mint: PublicKey; createdAt: number; day: bigint; outToday: bigint; outTotal: bigint }
+export function decodeLaunch(d: Uint8Array): LaunchState {
+  if (d.length < LAUNCH.LEN || d[0] !== DISC.LAUNCH) throw new Error("not a launch");
+  const L = LAUNCH;
+  return { noWithdraw: d[L.NO_WITHDRAW] !== 0, sellBps: d[L.SELL_BPS] | (d[L.SELL_BPS + 1] << 8), vault: new PublicKey(d.slice(L.VAULT, L.VAULT + 32)),
+    mint: new PublicKey(d.slice(L.MINT, L.MINT + 32)), createdAt: Number(rdU64(d, L.CREATED_AT)), day: rdU64(d, L.DAY), outToday: rdU64(d, L.OUT_TODAY), outTotal: rdU64(d, L.OUT_TOTAL) };
+}
+/** What the launching vault may still move out today (raw units) given the mint supply. */
+export function launchLeftToday(l: LaunchState, supply: bigint, now: number) {
+  const limit = (supply * BigInt(Math.min(l.sellBps, 10_000))) / 10_000n;
+  const used = l.day === BigInt(Math.floor(now / 86400)) ? l.outToday : 0n;
+  return limit > used ? limit - used : 0n;
+}
+export interface LaunchCfgState { bps: number; mint: PublicKey | null }
+export function decodeLaunchCfg(d: Uint8Array): LaunchCfgState {
+  if (d.length < LAUNCH_CFG.LEN || d[0] !== DISC.LAUNCH_CFG) throw new Error("not a launch config");
+  const m = d.slice(LAUNCH_CFG.MINT, LAUNCH_CFG.MINT + 32);
+  return { bps: d[LAUNCH_CFG.BPS] | (d[LAUNCH_CFG.BPS + 1] << 8), mint: m.every((x) => x === 0) ? null : new PublicKey(m) };
 }
 /** Remaining daily allowance of a session key at unix time `now`. */
 export function dailyLeft(s: SessionState, now: number) {
@@ -313,12 +402,12 @@ export function actionMessage(p: Enshrinc, vault: PublicKey, nonce: bigint, a: O
   return p.message(vault, ACTION_OF[a.kind], nonce, actionParams(a));
 }
 /** The program instruction that consumes the uploaded signature (authority = whoever opened the buffer). */
-export function actionInstruction(p: Enshrinc, authority: PublicKey, vault: PublicKey, a: OwnerAction, rentDest = authority) {
+export function actionInstruction(p: Enshrinc, authority: PublicKey, vault: PublicKey, a: OwnerAction, rentDest = authority, launched = false) {
   switch (a.kind) {
     case "withdraw_sol": return p.withdrawSol(authority, vault, a.to, a.amount);
     case "withdraw_spl": {
       const tp = a.tokenProgram ?? TOKEN_PROGRAM;
-      return p.withdrawSpl(authority, vault, ata(vault, a.mint, tp), a.mint, ata(a.to, a.mint, tp), a.amount, tp);
+      return p.withdrawSpl(authority, vault, ata(vault, a.mint, tp), a.mint, ata(a.to, a.mint, tp), a.amount, tp, launched);
     }
     case "create_session": return p.createSession(authority, vault, a.key, a.rules);
     case "update_session": return p.updateSession(authority, vault, a.key, a.rules);

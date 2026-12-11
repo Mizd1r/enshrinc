@@ -103,6 +103,13 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX app_errors_time ON app_errors(created_at DESC);
    CREATE INDEX relayer_txs_ok ON relayer_txs(created_at DESC) WHERE NOT ok;`,
+  // Enshrinc Launch: self-hosted coin metadata + images, launches made through the app, buybacks
+  `CREATE TABLE launch_assets (id TEXT PRIMARY KEY, mime TEXT NOT NULL, body BYTEA NOT NULL, user_id BIGINT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+   CREATE TABLE launches (
+     mint TEXT PRIMARY KEY, vault TEXT NOT NULL, user_id BIGINT, name TEXT, symbol TEXT, uri TEXT, image TEXT, signature TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+   CREATE INDEX launches_vault ON launches(vault, created_at DESC);
+   CREATE TABLE launch_buybacks (signature TEXT PRIMARY KEY, lamports NUMERIC NOT NULL, tokens NUMERIC NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());`,
 ];
 
 export async function connectDb(url: string): Promise<Db> {

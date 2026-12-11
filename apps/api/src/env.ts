@@ -33,6 +33,13 @@ export interface Env {
   adminSecret: Uint8Array | null;
   telegramBotToken: string;
   adminStaticDir: string;
+  /** Enshrinc Launch: address lookup table with the static create/buy accounts (scripts/launch-lut.ts). */
+  launchLut: string | null;
+  /** Public base URL of this API (coin metadata / images are served from here). */
+  publicApiUrl: string;
+  /** Web app URL (public coin pages) and its built index.html (served with coin OG tags). */
+  appUrl: string;
+  webIndexPath: string | null;
 }
 
 export function loadEnv(over: Partial<Env> = {}): Env {
@@ -61,6 +68,10 @@ export function loadEnv(over: Partial<Env> = {}): Env {
     adminSecret: e.ADMIN_KEYPAIR_PATH ? Uint8Array.from(JSON.parse(readFileSync(e.ADMIN_KEYPAIR_PATH, "utf8"))) : null,
     telegramBotToken: e.TELEGRAM_BOT_TOKEN ?? "",
     adminStaticDir: e.ADMIN_STATIC_DIR ?? new URL("../../admin/dist", import.meta.url).pathname,
+    launchLut: e.LAUNCH_LUT || null,
+    publicApiUrl: (e.API_PUBLIC_URL ?? "https://api.enshrinc.com").replace(/\/$/, ""),
+    appUrl: (e.APP_URL ?? "https://app.enshrinc.com").replace(/\/$/, ""),
+    webIndexPath: e.WEB_INDEX_PATH || null,
     ...over,
   };
   if (env.production && env.devAuth) throw new Error("DEV_AUTH is not allowed in production");

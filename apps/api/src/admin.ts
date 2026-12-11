@@ -132,10 +132,16 @@ export async function registerAdmin(app: FastifyInstance, c: Ctx, opts: { static
       if (key === "beta" && !cur.tiers.some((t) => t.id === value.defaultTier)) throw bad("No such tier");
       if (key === "tiers" && !value.some((t: any) => t.id === cur.beta.defaultTier)) throw bad(`Tier "${cur.beta.defaultTier}" is the beta default; change the default first`);
       await c.settings.set(key, value, "admin");
+      // Enshrinc Launch: the buyback share and the $ENSHRINC CA live on chain too (launch config)
+      let onchain: { signature?: string; skipped?: string; error?: string } | undefined;
+      if (key === "launch" || (key === "token" && value.ca && value.ca !== cur.token.ca)) {
+        const { syncLaunchConfig } = await import("./launch.ts");
+        onchain = await syncLaunchConfig(c).catch((e: any) => ({ error: String(e?.message ?? e).slice(0, 300) }));
+      }
       const before = key === "alerts" ? masked(cur).alerts : (cur as any)[key];
       const after = key === "alerts" ? masked({ ...cur, alerts: value }).alerts : value;
-      await log(req, `settings.${key}`, { before, after });
-      return { ok: true, settings: masked(await c.settings.get()) };
+      await log(req, `settings.${key}`, { before, after, ...(onchain ? { onchain } : {}) });
+      return { ok: true, settings: masked(await c.settings.get()), ...(onchain ? { onchain } : {}) };
     });
 
     // Emergency: one button. Off-chain: no new wallets, no session trading. On-chain (when this server
