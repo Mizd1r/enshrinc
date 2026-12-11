@@ -26,4 +26,6 @@ export interface Ctx {
   adminKey: Keypair | null;
   /** Kick the indexer for a vault (after our own tx, webhook, page view). */
   poke(vault: string): void;
+  /** Add addresses (new vault / token account) to the Helius webhook; no-op without one. */
+  watch(addresses: string[]): void;
 }

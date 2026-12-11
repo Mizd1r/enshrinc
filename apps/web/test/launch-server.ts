@@ -2,6 +2,7 @@
 // (scripts/web-launch-fork.sh), DEV_AUTH logins, launch lookup table + on-chain launch config,
 // "launch" hidden update starts OFF. Writes /tmp/enshrinc-launch-e2e.json.
 // node apps/web/test/launch-server.ts <rpc> <deployer.json> <program-id>   (DATABASE_URL set)
+import { localJito, fundTipAccounts } from "../../api/test/jito-local.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, LAMPORTS_PER_SOL, sendAndConfirmTransaction } from "@solana/web3.js";
 import { loadEnv } from "../../api/src/env.ts";
@@ -27,6 +28,7 @@ const deployer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(d
 const relayer = Keypair.generate(), treasury = Keypair.generate();
 const P = new Enshrinc(new PublicKey(pid));
 const dsend = (ixs: TransactionInstruction[]) => sendAndConfirmTransaction(conn, new Transaction().add(...ixs), [deployer], { commitment: "confirmed" });
+await dsend(fundTipAccounts(deployer.publicKey));
 await dsend([SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: relayer.publicKey, lamports: 5 * LAMPORTS_PER_SOL }),
   SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: treasury.publicKey, lamports: 1_000_000 })]);
 if (!(await conn.getAccountInfo(P.configPda()))) await dsend([P.initConfig(deployer.publicKey, deployer.publicKey, treasury.publicKey, relayer.publicKey)]);
@@ -41,11 +43,12 @@ const env = loadEnv({
 const db = await connectDb(env.databaseUrl);
 const kv = memoryKV();
 const chain = makeChain(rpc, relayer.secretKey, pid);
+const jito = localJito(conn);
 const noJupiter = { build: async () => { throw new Error("Jupiter is not reachable on the fork"); } };
 const market: Market = { tokens: async () => new Map(), prices: async (ms) => new Map(ms.filter((m) => m === WSOL_MINT.toBase58()).map((m) => [m, 100])), search: async () => [] };
 const c: Ctx = {
-  env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router: routerChain(pumpRouter(conn, relayer.publicKey), noJupiter),
-  auth: new Auth(db, env, null), shrincs: await loadShrincs(readFileSync(env.wasmPath)), admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {},
+  env, db, kv, chain, relay: new Relay(chain, db, kv, jito.urls, jito.fetchImpl), settings: new SettingsStore(db, 0), market, router: routerChain(pumpRouter(conn, relayer.publicKey), noJupiter),
+  auth: new Auth(db, env, null), shrincs: await loadShrincs(readFileSync(env.wasmPath)), admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {}, watch: () => {},
 };
 const relaxed = structuredClone(DEFAULTS.relayer); relaxed.perIpPerMinute = 10_000;
 await c.settings.set("relayer", relaxed);

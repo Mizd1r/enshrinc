@@ -209,7 +209,7 @@ export async function submitParked(c: Ctx, u: User, id: string, input: { signedT
   }
   const free = p.kind === "action_open" && isWithdraw((p.meta.job as ActionJob).action.kind);
   await c.relay.reserve(p.estimateLamports, free ? NO_CAP : s.relayer.dailyBudgetLamports);
-  const sig = await c.relay.send(tx, { kind: p.kind, vault: p.vault, userId: u.id, reserved: p.estimateLamports });
+  const sig = await c.relay.send(tx, { kind: p.kind, vault: p.vault, userId: u.id, reserved: p.estimateLamports, jito: (p.kind === "swap" || p.kind === "launch") && p.meta.jito === true });
   if (p.vault) c.poke(p.vault);
   if (p.kind === "launch") await (await import("./launch.ts")).recordLaunch(c, p, sig);
   if (p.kind === "action_open") return { openSignature: sig, ...(await finish(c, u, p.meta.job as ActionJob)) };

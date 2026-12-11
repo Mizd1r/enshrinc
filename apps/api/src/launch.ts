@@ -15,7 +15,7 @@ import type { User } from "./auth.ts";
 import { ApiError, bad, notFound, paused, ruleViolation } from "./errors.ts";
 import { ownedVault } from "./vaults.ts";
 import { userTier } from "./tiers.ts";
-import { compile, feeEstimate, type PendingTx } from "./chain.ts";
+import { compile, compileProtected, feeEstimate, txSize, type PendingTx } from "./chain.ts";
 import { pumpRouter, pumpPdas, CURVE, POOL, findVenue, type Venue } from "./pump.ts";
 import { minOutFor } from "./router.ts";
 import { kvJson } from "./kv.ts";
@@ -185,14 +185,15 @@ export async function quoteLaunch(c: Ctx, u: User, b: LaunchBody) {
     }));
   }
   const cu = buy > 0n ? 420_000 : 200_000;
-  const m = await compile(c.chain, ixs, { cu, priority: s.relayer.priorityMicroLamports, luts: [await lut(c)] });
-  const size = m.serialize().length + 1 + 64 * m.header.numRequiredSignatures;
+  // the first buy goes out as a Jito bundle (no public mempool to snipe / sandwich it) when it fits
+  const { m, jito, tip } = await compileProtected(c.chain, ixs, { cu, priority: s.relayer.priorityMicroLamports, luts: [await lut(c)] }, buy > 0n ? s.relayer.jitoTipLamports : 0);
+  const size = txSize(m);
   if (size > 1232) throw new ApiError(502, "too_large", `Launch transaction too large (${size} bytes); use a shorter name / ticker`);
   const ataRent = buy > 0n ? await c.chain.conn.getMinimumBalanceForRentExemption(170) : 0;
-  const est = feeEstimate(m, cu, s.relayer.priorityMicroLamports) + ataRent + preLamports;
+  const est = feeEstimate(m, cu, s.relayer.priorityMicroLamports) + ataRent + preLamports + tip;
   const ptx = await c.relay.park({
     kind: "launch", userId: u.id, vault: b.vault, message: Buffer.from(m.serialize()).toString("base64"), signers: [key.toBase58(), mint.toBase58()], estimateLamports: est,
-    meta: { sessionKey: key.toBase58(), mint: b.mint, name: b.name.trim(), symbol: b.symbol, uri: b.uri, buy: b.buyLamports, quoteOut: quoteOut.toString(), sellBps: b.sellBps, noWithdraw: !!b.noWithdraw },
+    meta: { sessionKey: key.toBase58(), mint: b.mint, name: b.name.trim(), symbol: b.symbol, uri: b.uri, buy: b.buyLamports, quoteOut: quoteOut.toString(), sellBps: b.sellBps, noWithdraw: !!b.noWithdraw, jito },
   });
   return {
     tx: { id: ptx.id, message: ptx.message, signers: ptx.signers },

@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { Redis } from "ioredis";
 import { loadEnv } from "./env.ts";
-import { connectDb } from "./db.ts";
+import { connectDb, logError } from "./db.ts";
 import { redisKV, memoryKV } from "./kv.ts";
 import { makeChain, Relay } from "./chain.ts";
 import { Keypair } from "@solana/web3.js";
@@ -14,6 +14,7 @@ import { jupiterRouter } from "./router.ts";
 import { pumpRouter, routerChain } from "./pump.ts";
 import { Auth, privyClient } from "./auth.ts";
 import { Indexer } from "./indexer.ts";
+import { HeliusWebhook } from "./helius.ts";
 import { buildApp } from "./server.ts";
 import type { Ctx } from "./ctx.ts";
 import { loadShrincs } from "../../../packages/shrincs-js/shrincs.ts";
@@ -24,22 +25,31 @@ const db = await connectDb(env.databaseUrl);
 const kv = env.redisUrl ? redisKV(env.redisUrl) : memoryKV();
 const chain = makeChain(env.rpcUrl, env.relayerSecret, env.programId);
 const c: Ctx = {
-  env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db),
+  env, db, kv, chain, relay: new Relay(chain, db, kv, env.jitoUrls), settings: new SettingsStore(db),
   market: jupiterMarket(env.jupiterBase, env.jupiterKey, kv), 
   router: routerChain(pumpRouter(chain.conn, chain.relayer.publicKey), jupiterRouter(env.jupiterBase, env.jupiterKey, chain.conn)),
  
   auth: new Auth(db, env, env.privyAppId ? privyClient(env) : null), shrincs: await loadShrincs(readFileSync(env.wasmPath)),
   admin: new AdminAuth(db, kv, env.adminPasswordHash || null), adminKey: env.adminSecret ? Keypair.fromSecretKey(env.adminSecret) : null,
-  poke: () => {},
+  poke: () => {}, watch: () => {},
 };
 instrumentRpc(chain.conn, db);
 const monitor = new Monitor(c);
 const indexer = new Indexer(c);
 c.poke = (v) => indexer.poke(v);
+const webhook = new HeliusWebhook(db, { apiKey: env.heliusApiKey, secret: env.heliusWebhookSecret, url: `${env.publicApiUrl}/v1/hooks/helius` });
+if (webhook.enabled && process.env.HELIUS_WEBHOOK !== "0") {
+  c.watch = (a) => webhook.watch(a);
+  // with live pushes the indexer polls active vaults once a minute instead of every pass
+  const sync = () => webhook.sync().then((r) => { indexer.webhookLive = !!r.id; app.log.info({ webhook: r.id, addresses: r.addresses, changed: r.changed }, "helius webhook synced"); })
+    .catch((e) => { indexer.webhookLive = false; app.log.error({ err: String(e?.message ?? e) }, "helius webhook sync failed"); return logError(db, "helius_webhook", e); });
+  setTimeout(sync, 2000);
+  setInterval(sync, 30 * 60_000).unref();
+}
 const app = await buildApp(c, { logger: true, redis: env.redisUrl ? new Redis(env.redisUrl) : undefined });
 await app.listen({ port: env.port, host: env.host });
 if (process.env.INDEXER !== "0") indexer.start();
 if (process.env.MONITOR !== "0") monitor.start();
-const stop = async () => { indexer.stop(); monitor.stop(); await app.close(); await db.end(); await kv.close(); process.exit(0); };
+const stop = async () => { indexer.stop(); webhook.stop(); monitor.stop(); await app.close(); await db.end(); await kv.close(); process.exit(0); };
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

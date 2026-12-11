@@ -268,3 +268,138 @@ test("route chain: direct first when allowed, Jupiter fallback, clear error for 
   assert.equal((await routerChain(none, jup).build(req(ROUTE.ALL))).route, ROUTE.JUPITER);
   await assert.rejects(routerChain(none, jup).build(req(ROUTE.PUMP_FUN | ROUTE.PUMP_SWAP)), NoAllowedRoute);
 });
+
+// ---------------- CMP-1102: indexer pagination, Helius webhook, Jito ----------------
+import { newSignatures } from "../src/indexer.ts";
+import { HeliusWebhook } from "../src/helius.ts";
+import { sendJito, compileProtected, isJitoTip, JITO_MIN_TIP, txSize } from "../src/chain.ts";
+
+test("indexer: getSignaturesForAddress pages past one page down to the cursor", async () => {
+  const all = Array.from({ length: 2345 }, (_, i) => ({ signature: `s${2345 - i}` })); // newest first
+  const calls: any[] = [];
+  const conn = { getSignaturesForAddress: async (_a: PublicKey, o: any) => {
+    calls.push(o);
+    let i = o.before ? all.findIndex((x) => x.signature === o.before) + 1 : 0;
+    const stop = o.until ? all.findIndex((x) => x.signature === o.until) : all.length;
+    return all.slice(i, Math.min(i + o.limit, stop)) as any;
+  } };
+  const r = await newSignatures(conn, pk(), "s100", 1000);
+  assert.equal(r.sigs.length, 2245);
+  assert.ok(r.complete);
+  assert.equal(r.sigs[0].signature, "s2345");
+  assert.equal(r.sigs.at(-1)!.signature, "s101");
+  assert.equal(calls.length, 3);
+  const capped = await newSignatures(conn, pk(), undefined, 1000, 2);
+  assert.equal(capped.sigs.length, 2000);
+  assert.equal(capped.complete, false);
+  assert.equal((await newSignatures(conn, pk(), "s2345", 1000)).sigs.length, 0);
+});
+
+function fakeHelius(initial: any[] = []) {
+  const hooks = structuredClone(initial);
+  const log: string[] = [];
+  const f = (async (url: string, init: any) => {
+    const u = new URL(url);
+    const m = init.method;
+    log.push(`${m} ${u.pathname}`);
+    assert.equal(u.searchParams.get("api-key"), "K");
+    const body = init.body ? JSON.parse(init.body) : null;
+    const id = u.pathname.split("/")[3];
+    const res = (x: unknown) => new Response(JSON.stringify(x), { status: 200 });
+    if (m === "GET" && !id) return res(hooks);
+    if (m === "GET") return res(hooks.find((h) => h.webhookID === id));
+    if (m === "POST") { if (!body.accountAddresses.length) return new Response("empty", { status: 400 }); const h = { ...body, webhookID: `w${hooks.length + 1}` }; hooks.push(h); return res(h); }
+    if (m === "PUT") { const h = hooks.find((x) => x.webhookID === id); Object.assign(h, body); return res(h); }
+    return new Response("?", { status: 405 });
+  }) as any;
+  return { hooks, log, f };
+}
+const fakeDb = (addrs: string[]) => ({ query: async (sql: string) => (/UNION/.test(sql) ? { rows: addrs.map((address) => ({ address })) } : { rows: [] }) }) as any;
+
+test("helius webhook: created with every vault + token account, then new ones added in one batch", async () => {
+  const h = fakeHelius([{ webhookID: "other", webhookURL: "https://elsewhere/x", accountAddresses: ["Z"], webhookType: "enhanced", transactionTypes: ["ANY"] }]);
+  const w = new HeliusWebhook(fakeDb(["V1", "T1"]), { apiKey: "K", secret: "S", url: "https://api.enshrinc.com/v1/hooks/helius", fetchImpl: h.f, flushDelayMs: 5 });
+  const r = await w.sync();
+  assert.equal(r.id, "w2");
+  const mine = h.hooks.find((x) => x.webhookID === "w2");
+  assert.deepEqual(mine.accountAddresses.sort(), ["T1", "V1"]);
+  assert.equal(mine.authHeader, "S");
+  assert.equal(mine.webhookType, "enhanced");
+  assert.deepEqual(mine.transactionTypes, ["ANY"]);
+  assert.deepEqual(h.hooks[0].accountAddresses, ["Z"]); // someone else's webhook untouched
+  // nothing new -> no write on the next sync
+  h.log.length = 0;
+  assert.equal((await w.sync()).changed, false);
+  assert.ok(!h.log.some((l) => l.startsWith("PUT")));
+  // two new addresses + one known -> one PUT with the union
+  h.log.length = 0;
+  w.watch(["V2"]); w.watch(["T2", "V1"]);
+  await new Promise((res) => setTimeout(res, 40));
+  assert.deepEqual(h.log.filter((l) => l.startsWith("PUT")), ["PUT /v0/webhooks/w2"]);
+  assert.deepEqual(mine.accountAddresses.sort(), ["T1", "T2", "V1", "V2"]);
+});
+
+test("helius webhook: an existing one is merged (never shrunk) and its secret fixed; off without key or secret", async () => {
+  const h = fakeHelius([{ webhookID: "w1", webhookURL: "https://api.enshrinc.com/v1/hooks/helius", accountAddresses: ["OLD"], webhookType: "enhanced", transactionTypes: ["ANY"], authHeader: "stale" }]);
+  const w = new HeliusWebhook(fakeDb(["V1"]), { apiKey: "K", secret: "S", url: "https://api.enshrinc.com/v1/hooks/helius", fetchImpl: h.f });
+  const r = await w.sync();
+  assert.ok(r.changed);
+  assert.deepEqual(h.hooks[0].accountAddresses.sort(), ["OLD", "V1"]);
+  assert.equal(h.hooks[0].authHeader, "S");
+  assert.equal(new HeliusWebhook(fakeDb([]), { apiKey: "", secret: "S", url: "u" }).enabled, false);
+  assert.equal(new HeliusWebhook(fakeDb([]), { apiKey: "K", secret: "", url: "u" }).enabled, false);
+  // empty database: no webhook yet (Helius refuses an empty list)
+  const h2 = fakeHelius();
+  assert.equal((await new HeliusWebhook(fakeDb([]), { apiKey: "K", secret: "S", url: "u", fetchImpl: h2.f }).sync()).id, "");
+});
+
+test("jito: bundle-only send, next block engine on 429 / error, throws when all fail", async () => {
+  const seen: string[] = [];
+  const f = (async (url: string, init: any) => {
+    seen.push(url);
+    const body = JSON.parse(init.body);
+    assert.equal(body.method, "sendTransaction");
+    assert.equal(body.params[1].encoding, "base64");
+    if (url.startsWith("https://a/")) return new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429 });
+    if (url.startsWith("https://b/")) throw new Error("timeout");
+    return new Response(JSON.stringify({ result: "SIG" }), { status: 200 });
+  }) as any;
+  assert.equal(await sendJito(new Uint8Array([1, 2]), ["https://a", "https://b", "https://c"], f), "SIG");
+  assert.deepEqual(seen, ["https://a/api/v1/transactions?bundleOnly=true", "https://b/api/v1/transactions?bundleOnly=true", "https://c/api/v1/transactions?bundleOnly=true"]);
+  await assert.rejects(sendJito(new Uint8Array([1]), ["https://a", "https://b"], f), /timeout/);
+});
+
+test("jito: tip goes last from the relayer to a tip account; dropped when the tx would not fit", async () => {
+  const relayer = Keypair.generate();
+  const chain = { relayer, conn: { getLatestBlockhash: async () => ({ blockhash: bs58.encode(new Uint8Array(32).fill(7)), lastValidBlockHeight: 1 }) } } as any;
+  const ix = SystemProgram.transfer({ fromPubkey: relayer.publicKey, toPubkey: pk(), lamports: 1 });
+  const a = await compileProtected(chain, [ix], { cu: 10_000, priority: 1 }, 50_000);
+  assert.ok(a.jito);
+  assert.equal(a.tip, 50_000);
+  const last = a.m.compiledInstructions.at(-1)!;
+  assert.ok(isJitoTip(a.m.staticAccountKeys[last.accountKeyIndexes[1]]));
+  assert.ok(a.m.staticAccountKeys[last.accountKeyIndexes[0]].equals(relayer.publicKey));
+  assert.equal(Buffer.from(last.data).readBigUInt64LE(4), 50_000n);
+  assert.equal((await compileProtected(chain, [ix], { cu: 10_000, priority: 1 }, 10)).tip, JITO_MIN_TIP);
+  const off = await compileProtected(chain, [ix], { cu: 10_000, priority: 1 }, 0);
+  assert.ok(!off.jito && off.tip === 0 && off.m.compiledInstructions.length === 3);
+  // the largest instruction list that still fits without a tip: sent plain, never oversized
+  let n = 1;
+  for (; ; n++) {
+    const ixs = Array.from({ length: n + 1 }, () => SystemProgram.transfer({ fromPubkey: relayer.publicKey, toPubkey: pk(), lamports: 1 }));
+    if (txSize((await compileProtected(chain, ixs, { cu: 10_000, priority: 1 }, 0)).m) > 1232) break;
+  }
+  const edge = Array.from({ length: n }, () => SystemProgram.transfer({ fromPubkey: relayer.publicKey, toPubkey: pk(), lamports: 1 }));
+  const r = await compileProtected(chain, edge, { cu: 10_000, priority: 1 }, 50_000);
+  assert.ok(txSize(r.m) <= 1232);
+  assert.ok(!r.jito && r.tip === 0, "no room for the tip -> plain send");
+  assert.equal(txSize((await compileProtected(chain, [...edge, ...edge], { cu: 10_000, priority: 1 }, 0)).m), Infinity);
+});
+
+test("settings: jitoTipLamports 0 or 1000..0.01 SOL", async () => {
+  const st = new SettingsStore({ query: async () => ({ rows: [] }) } as any);
+  await assert.rejects(st.set("relayer", { ...DEFAULTS.relayer, jitoTipLamports: 500 }), /jitoTipLamports/);
+  await assert.rejects(st.set("relayer", { ...DEFAULTS.relayer, jitoTipLamports: 20_000_000 }), /jitoTipLamports/);
+  await st.set("relayer", { ...DEFAULTS.relayer, jitoTipLamports: 0 });
+  await st.set("relayer", { ...DEFAULTS.relayer, jitoTipLamports: 50_000 });
+});

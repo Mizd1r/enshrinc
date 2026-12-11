@@ -109,6 +109,8 @@ Back it up before every change (`cp enshrinc.env enshrinc.env.bak-$(date +%s)`).
 | `TRUST_PROXY` | no | on | Set `0` if the API is **not** behind a reverse proxy (otherwise rate limits use `X-Forwarded-For`). |
 | `INDEXER_INTERVAL_MS` | no | `10000` | Indexer poll step. |
 | `HELIUS_WEBHOOK_SECRET` | no | empty | Enables `POST /v1/hooks/helius` (instant indexing of deposits). Without it, polling only. |
+| `HELIUS_API_KEY` | no | the `api-key` of the RPC URL | With `HELIUS_WEBHOOK_SECRET`, the API registers an enhanced mainnet Helius webhook on `${API_PUBLIC_URL}/v1/hooks/helius` for every vault and its token accounts (found by URL, created if missing, re-synced every 30 min) and adds new ones as they appear. Active vaults are then polled once a minute instead of every pass. `HELIUS_WEBHOOK=0` turns this off. |
+| `JITO_URLS` | no | Jito mainnet block engines | Comma-separated block engines for swap sends. Swaps and the Launch first buy go out as Jito bundle-only transactions with a tip paid by the relayer (admin: Relayer → Jito tip, 0 = off). If no block engine accepts one it falls back to the RPC and logs `jito_fallback`. |
 | `SHRINCS_WASM_PATH` | no | `target/wasm32-unknown-unknown/release/shrincs_wasm.wasm` | Verifier used to check SHRINCS signatures off-chain before sending. |
 | `ADMIN_PATH` | no | empty = admin off | Secret URL prefix of the admin panel, 16–64 chars `A-Z a-z 0-9 _ -`. Not in the public OpenAPI spec. |
 | `ADMIN_PASSWORD_HASH` | with admin | — | Argon2id PHC string of the first admin password (see below). A password changed in the panel overrides it. |

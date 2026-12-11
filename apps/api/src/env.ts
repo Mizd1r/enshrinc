@@ -1,6 +1,7 @@
 // Runtime configuration. Everything that admins change at runtime lives in the `settings`
 // table (see settings.ts); this file is only deploy-time wiring.
 import { readFileSync } from "node:fs";
+import { JITO_URLS_DEFAULT } from "./chain.ts";
 
 const e = process.env;
 const num = (v: string | undefined, d: number) => (v === undefined || v === "" ? d : Number(v));
@@ -22,6 +23,10 @@ export interface Env {
   devAuth: boolean;
   corsOrigins: string[];
   heliusWebhookSecret: string;
+  /** Helius API key for webhook management (the RPC URL key works). Empty = no webhook, polling only. */
+  heliusApiKey: string;
+  /** Jito block engines tried in order for swap sends. */
+  jitoUrls: string[];
   indexerIntervalMs: number;
   wasmPath: string;
   trustProxy: boolean;
@@ -60,6 +65,8 @@ export function loadEnv(over: Partial<Env> = {}): Env {
     devAuth: e.DEV_AUTH === "1",
     corsOrigins: (e.CORS_ORIGINS ?? "https://app.enshrinc.com").split(",").map((s) => s.trim()).filter(Boolean),
     heliusWebhookSecret: e.HELIUS_WEBHOOK_SECRET ?? "",
+    heliusApiKey: e.HELIUS_API_KEY || (e.SOLANA_RPC_URL || e.HELIUS_RPC_URL || "").match(/[?&]api-key=([^&]+)/)?.[1] || "",
+    jitoUrls: e.JITO_URLS ? e.JITO_URLS.split(",").map((s) => s.trim().replace(/\/$/, "")).filter(Boolean) : JITO_URLS_DEFAULT,
     indexerIntervalMs: num(e.INDEXER_INTERVAL_MS, 10_000),
     wasmPath: e.SHRINCS_WASM_PATH ?? new URL("../../../target/wasm32-unknown-unknown/release/shrincs_wasm.wasm", import.meta.url).pathname,
     trustProxy: e.TRUST_PROXY !== "0",

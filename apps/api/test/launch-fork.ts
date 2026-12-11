@@ -3,6 +3,7 @@
 // sell limit and withdrawal lock, creator-fee claim with the buyback share, buyback + burn,
 // tighten, the public coin page / X card, and the hidden-update gate (404 while off).
 // node apps/api/test/launch-fork.ts <rpc> <deployer.json> <program-id> <fixtures-dir>   (DATABASE_URL set)
+import { localJito, fundTipAccounts } from "./jito-local.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, VersionedMessage, VersionedTransaction, LAMPORTS_PER_SOL, sendAndConfirmTransaction,
@@ -37,6 +38,7 @@ let failures = 0;
 const ok = (label: string, cond: boolean, extra = "") => { console.log(`${cond ? "ok  " : "FAIL"} ${label}${extra ? `: ${extra}` : ""}`); if (!cond) failures++; };
 const dsend = (ixs: TransactionInstruction[], signers: Keypair[] = []) => sendAndConfirmTransaction(conn, new Transaction().add(...ixs), [deployer, ...signers], { commitment: "confirmed" });
 
+await dsend(fundTipAccounts(deployer.publicKey));
 await dsend([SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: relayer.publicKey, lamports: 2 * LAMPORTS_PER_SOL }),
   SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: treasury.publicKey, lamports: 1_000_000 }),
   SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: guardian.publicKey, lamports: 10_000_000 })]);
@@ -56,12 +58,13 @@ const env = loadEnv({
 const db = await connectDb(env.databaseUrl);
 const kv = memoryKV();
 const chain = makeChain(rpc, relayer.secretKey, pid);
+const jito = localJito(conn);
 const shr = await loadShrincs(readFileSync(env.wasmPath));
 const noJupiter = { build: async () => { throw new Error("Jupiter is not reachable on the fork"); } };
 const market: Market = { tokens: async () => new Map(), prices: async () => new Map(), search: async () => [] };
 const c: Ctx = {
-  env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router: routerChain(pumpRouter(conn, relayer.publicKey), noJupiter),
-  auth: new Auth(db, env, null), shrincs: shr, admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {},
+  env, db, kv, chain, relay: new Relay(chain, db, kv, jito.urls, jito.fetchImpl), settings: new SettingsStore(db, 0), market, router: routerChain(pumpRouter(conn, relayer.publicKey), noJupiter),
+  auth: new Auth(db, env, null), shrincs: shr, admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {}, watch: () => {},
 };
 const app = await buildApp(c);
 const H = { authorization: `Dev launch:${guardian.publicKey.toBase58()}` };

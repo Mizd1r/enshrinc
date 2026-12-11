@@ -68,6 +68,7 @@ export async function createOrLinkVault(c: Ctx, u: User, body: { pubkey: string;
      ON CONFLICT (address) DO NOTHING`,
     [addr, u.id, body.pubkey.toLowerCase(), guardian, SHAPE_BALANCED, depth, sig],
   );
+  c.watch([addr]);
   c.poke(addr);
   return { address: addr, created, signature: sig };
 }
@@ -93,7 +94,7 @@ export async function balances(c: Ctx, address: string) {
     .filter((a) => a.info?.tokenAmount && a.info.mint !== WSOL_MINT.toBase58());
   // follow token accounts for deposits
   for (const a of accs)
-    await c.db.query("INSERT INTO token_accounts(address, vault, mint) VALUES ($1,$2,$3) ON CONFLICT (address) DO NOTHING", [a.address, address, a.info.mint]);
+    if ((await c.db.query("INSERT INTO token_accounts(address, vault, mint) VALUES ($1,$2,$3) ON CONFLICT (address) DO NOTHING", [a.address, address, a.info.mint])).rowCount) c.watch([a.address]);
   const mints = [...new Set(accs.map((a) => a.info.mint as string))];
   const [meta, prices] = await Promise.all([
     c.market.tokens(mints).catch(() => new Map<string, TokenInfo>()),

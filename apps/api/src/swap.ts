@@ -7,7 +7,7 @@ import type { User } from "./auth.ts";
 import { ApiError, bad, limited, notFound, paused, ruleViolation } from "./errors.ts";
 import { ownedVault } from "./vaults.ts";
 import { userTier } from "./tiers.ts";
-import { compile, feeEstimate, type PendingTx } from "./chain.ts";
+import { compileProtected, feeEstimate, txSize, type PendingTx } from "./chain.ts";
 import { minOutFor } from "./router.ts";
 import { NoAllowedRoute } from "./pump.ts";
 import { logError } from "./db.ts";
@@ -94,15 +94,15 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
     feeBps: t.tier.feeBps, amountIn, minOut, quoteOut: rt.quoteOut, routeKeys: rt.routeKeys, routeData: rt.routeData, launched,
   });
   const ataIx = createAtaIdempotent(c.chain.relayer.publicKey, vault, mint, tokenProgram);
-  const m = await compile(c.chain, [ataIx, ...(rt.pre ?? []), ix], { cu: rt.cu, priority: s.relayer.priorityMicroLamports, luts: rt.luts });
+  const { m, jito, tip } = await compileProtected(c.chain, [ataIx, ...(rt.pre ?? []), ix], { cu: rt.cu, priority: s.relayer.priorityMicroLamports, luts: rt.luts }, s.relayer.jitoTipLamports);
+  if (txSize(m) > 1232) throw new ApiError(502, "no_route", "Route too large for one transaction; try a smaller amount");
   const bytes = m.serialize();
-  if (bytes.length + 1 + 64 * m.header.numRequiredSignatures > 1232) throw new ApiError(502, "no_route", "Route too large for one transaction; try a smaller amount");
   const hasAta = await c.chain.conn.getAccountInfo(vaultToken);
   const ataRent = hasAta ? 0 : await c.chain.conn.getMinimumBalanceForRentExemption(tokenProgram.equals(TOKEN_PROGRAM) ? 165 : 170);
-  const est = feeEstimate(m, rt.cu, s.relayer.priorityMicroLamports) + ataRent + (rt.preLamports ?? 0);
+  const est = feeEstimate(m, rt.cu, s.relayer.priorityMicroLamports) + ataRent + (rt.preLamports ?? 0) + tip;
   const ptx = await c.relay.park({
     kind: "swap", userId: u.id, vault: b.vault, message: Buffer.from(bytes).toString("base64"), signers: [key.toBase58()], estimateLamports: est,
-    meta: { sessionKey: key.toBase58(), mint: b.mint, side: b.side, amountIn: b.amount, quoteOut: rt.quoteOut.toString(), route: rt.route },
+    meta: { sessionKey: key.toBase58(), mint: b.mint, side: b.side, amountIn: b.amount, quoteOut: rt.quoteOut.toString(), route: rt.route, jito },
   });
   const feeBase = side === SIDE.BUY ? amountIn : rt.quoteOut;
   return {

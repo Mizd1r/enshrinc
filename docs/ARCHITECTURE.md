@@ -67,7 +67,8 @@ Fastify + PostgreSQL + Redis, one process. Spec: [`api/openapi.json`](api/openap
 | `actions.ts` | SHRINCS courier: `prepare` (nonce + leaf), `execute` (verify off-chain, upload the signature, send). Builds the bytes the guardian co-signs. |
 | `swap.ts`, `router.ts`, `pump.ts` | Quotes (Jupiter, direct pump.fun curve, PumpSwap), rule checks with readable errors, transaction building. |
 | `chain.ts` | Relayer: builds v0 messages with itself as fee payer, keeps them until the other signers sign the **exact** bytes, co-signs, sends and rebroadcasts until confirmed. Never signs a message it did not build. |
-| `indexer.ts` | Deposits, withdrawals, trades, key changes and rejected txs per vault from RPC signatures (+ optional Helius webhook). |
+| `indexer.ts` | Deposits, withdrawals, trades, key changes and rejected txs per vault from RPC signatures (paged, no per-pass cap) + Helius webhook pushes. |
+| `helius.ts` | Registers / syncs the Helius enhanced webhook with every vault and token account address. |
 | `market.ts`, `chart.ts` | Token metadata and prices (Jupiter), candles (GeckoTerminal). Third-party text is cleaned and rendered as text only. |
 | `tiers.ts` | Tier from $ENSHRINC held on the Privy wallet at the current USD price. No CA = beta (tier set by the admin). |
 | `settings.ts` | Runtime settings in Postgres `settings` (validated, cached a few seconds). |

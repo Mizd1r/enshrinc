@@ -1,5 +1,6 @@
 // API integration on localnet: every relayer path through HTTP, against the real program.
 // node apps/api/test/localnet.ts <rpc> <deployer.json> <program-id>   (DATABASE_URL set)
+import { localJito, fundTipAccounts } from "./jito-local.ts";
 import { readFileSync } from "node:fs";
 import {
   Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, VersionedMessage, VersionedTransaction,
@@ -36,6 +37,7 @@ const ok = (label: string, cond: boolean, extra = "") => { console.log(`${cond ?
 const dsend = (ixs: TransactionInstruction[], signers: Keypair[] = []) => sendAndConfirmTransaction(conn, new Transaction().add(...ixs), [deployer, ...signers], { commitment: "confirmed" });
 
 // ---- chain setup: relayer funds, config ----
+await dsend(fundTipAccounts(deployer.publicKey));
 await dsend([SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: relayer.publicKey, lamports: 3 * LAMPORTS_PER_SOL }),
   SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: treasury.publicKey, lamports: 1_000_000 })]);
 if (!(await conn.getAccountInfo(P.configPda()))) await dsend([P.initConfig(deployer.publicKey, deployer.publicKey, treasury.publicKey, relayer.publicKey)]);
@@ -81,8 +83,9 @@ const env = loadEnv({ rpcUrl: rpc, programId: pid, devAuth: true, relayerSecret:
 const db = await connectDb(env.databaseUrl);
 const kv = memoryKV();
 const chain = makeChain(rpc, relayer.secretKey, pid);
+const jito = localJito(conn);
 const shr = await loadShrincs(readFileSync(env.wasmPath));
-const c: Ctx = { env, db, kv, chain, relay: new Relay(chain, db, kv), settings: new SettingsStore(db, 0), market, router: mockRouter, auth: new Auth(db, env, null), shrincs: shr, admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {} };
+const c: Ctx = { env, db, kv, chain, relay: new Relay(chain, db, kv, jito.urls, jito.fetchImpl), settings: new SettingsStore(db, 0), market, router: mockRouter, auth: new Auth(db, env, null), shrincs: shr, admin: new AdminAuth(db, kv, env.adminPasswordHash), adminKey: deployer, poke: () => {}, watch: () => {} };
 const indexer = new Indexer(c);
 const app = await buildApp(c);
 const H = { authorization: `Dev alice:${guardian.publicKey.toBase58()}` };
@@ -172,6 +175,10 @@ async function swap(label: string, side: "buy" | "sell", amount: string, expect:
 }
 const tr0 = await conn.getBalance(treasury.publicKey);
 await swap("BUY 0.1 SOL with the session key (relayer pays, 0 SOL on the key)", "buy", "100000000");
+{
+  const j = await db.query("SELECT kind FROM relayer_txs WHERE kind LIKE 'swap%' ORDER BY created_at DESC LIMIT 1");
+  ok("swap went out through Jito (bundle-only, tip from the relayer)", j.rows[0]?.kind === "swap:jito" && jito.stats.sends > 0, `${j.rows[0]?.kind} sends=${jito.stats.sends}`);
+}
 ok("session key still holds 0 SOL", (await conn.getBalance(sessionKey.publicKey)) === 0);
 const vtok = ata(vault, mint.publicKey);
 ok("tokens landed in the vault's own token account", (await conn.getTokenAccountBalance(vtok)).value.amount === "1000000");

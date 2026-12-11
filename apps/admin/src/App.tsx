@@ -8,7 +8,7 @@ type Flag = "off" | "admin" | "on";
 interface Tier { id: string; name: string; minUsd: number; maxSessionKeys: number; feeBps: number; features: Record<string, boolean> }
 interface Settings {
   token: { ca: string | null; symbol: string }; beta: { defaultTier: string }; tiers: Tier[];
-  relayer: { dailyBudgetLamports: number; perUserDailyTx: number; perSessionDailyTx: number; perIpPerMinute: number; vaultCreatesPerUserPerDay: number; priorityMicroLamports: number; lowBalanceAlertLamports: number };
+  relayer: { dailyBudgetLamports: number; perUserDailyTx: number; perSessionDailyTx: number; perIpPerMinute: number; vaultCreatesPerUserPerDay: number; priorityMicroLamports: number; lowBalanceAlertLamports: number; jitoTipLamports: number };
   routes: { jupiter: boolean; pumpfun: boolean; pumpswap: boolean }; pause: { trading: boolean; deposits: boolean };
   features: { launch: Flag; lend: Flag; stealth: Flag }; swap: { maxQuoteAgeSec: number; maxPriceImpactPct: number }; launch: { buybackPct: number };
   alerts: { telegramBotToken: string; telegramChatId: string; webhookUrl: string; errorsPer10Min: number; txFailuresPer10Min: number };
@@ -301,12 +301,12 @@ function RelayerTab({ ov, save }: { ov: Overview; save: Save }) {
   const s = ov.settings, c = ov.chain;
   const [r, setR] = useState({
     budget: String(s.relayer.dailyBudgetLamports / 1e9), perUser: String(s.relayer.perUserDailyTx), perSession: String(s.relayer.perSessionDailyTx), perIp: String(s.relayer.perIpPerMinute),
-    creates: String(s.relayer.vaultCreatesPerUserPerDay), priority: String(s.relayer.priorityMicroLamports), low: String(s.relayer.lowBalanceAlertLamports / 1e9),
+    creates: String(s.relayer.vaultCreatesPerUserPerDay), priority: String(s.relayer.priorityMicroLamports), low: String(s.relayer.lowBalanceAlertLamports / 1e9), jito: String((s.relayer.jitoTipLamports ?? 0) / 1e9),
   });
   const [sw, setSw] = useState({ age: String(s.swap.maxQuoteAgeSec), impact: String(s.swap.maxPriceImpactPct) });
   const set = (k: keyof typeof r) => (v: string) => setR((x) => ({ ...x, [k]: v }));
   const saveRelayer = async () => {
-    const v = { dailyBudgetLamports: toLamports(r.budget), perUserDailyTx: int(r.perUser), perSessionDailyTx: int(r.perSession), perIpPerMinute: int(r.perIp), vaultCreatesPerUserPerDay: int(r.creates), priorityMicroLamports: int(r.priority), lowBalanceAlertLamports: toLamports(r.low) };
+    const v = { dailyBudgetLamports: toLamports(r.budget), perUserDailyTx: int(r.perUser), perSessionDailyTx: int(r.perSession), perIpPerMinute: int(r.perIp), vaultCreatesPerUserPerDay: int(r.creates), priorityMicroLamports: int(r.priority), lowBalanceAlertLamports: toLamports(r.low), jitoTipLamports: toLamports(r.jito) };
     if (Object.values(v).some((x) => x === null || Number.isNaN(x))) throw new Error("Проверьте числа: только целые неотрицательные (SOL — с точкой)");
     await save("relayer", v, "Лимиты релеера сохранены");
   };
@@ -328,6 +328,7 @@ function RelayerTab({ ov, save }: { ov: Overview; save: Save }) {
           <Num label="Запросов к API с одного IP в минуту" value={r.perIp} onChange={set("perIp")} hint="Не меньше 10" />
           <Num label="Новых кошельков на пользователя в сутки" value={r.creates} onChange={set("creates")} />
           <Num label="Приоритетная комиссия" suffix="µlamports/CU" value={r.priority} onChange={set("priority")} />
+          <Num label="Jito-чаевые за сделку" suffix="SOL" value={r.jito} onChange={set("jito")} hint="Сделки уходят через Jito, мимо публичной очереди (защита от сэндвичей). Платит релеер. 0 — выкл; иначе 0.000001–0.01" />
           <Num label="Алерт, когда баланс ниже" suffix="SOL" value={r.low} onChange={set("low")} />
         </div>
         <SaveBar onSave={saveRelayer} />

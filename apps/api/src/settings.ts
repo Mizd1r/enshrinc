@@ -23,6 +23,7 @@ export interface Settings {
     vaultCreatesPerUserPerDay: number;
     priorityMicroLamports: number;
     lowBalanceAlertLamports: number;
+    jitoTipLamports: number; // swaps go out as Jito bundles with this tip (relayer pays); 0 = plain RPC sends
   };
   routes: { jupiter: boolean; pumpfun: boolean; pumpswap: boolean };
   pause: { trading: boolean; deposits: boolean }; // SHRINCS withdrawals are never paused
@@ -51,7 +52,7 @@ export const DEFAULTS: Settings = {
   ],
   relayer: {
     dailyBudgetLamports: 500_000_000, perUserDailyTx: 300, perSessionDailyTx: 200, perIpPerMinute: 120,
-    vaultCreatesPerUserPerDay: 3, priorityMicroLamports: 20_000, lowBalanceAlertLamports: 200_000_000,
+    vaultCreatesPerUserPerDay: 3, priorityMicroLamports: 20_000, lowBalanceAlertLamports: 200_000_000, jitoTipLamports: 50_000,
   },
   routes: { jupiter: true, pumpfun: true, pumpswap: true },
   pause: { trading: false, deposits: false },
@@ -123,6 +124,7 @@ export function validate(key: keyof Settings, v: any) {
       only(Object.keys(DEFAULTS.relayer));
       for (const [k, x] of Object.entries(v)) if (!nonNegInt(x)) fail(`relayer.${k} must be a whole number >= 0`);
       if (v.perIpPerMinute !== undefined && v.perIpPerMinute < 10) fail("relayer.perIpPerMinute must be >= 10 (the app itself needs a few calls per page)");
+      if (v.jitoTipLamports !== undefined && v.jitoTipLamports !== 0 && (v.jitoTipLamports < 1000 || v.jitoTipLamports > 10_000_000)) fail("relayer.jitoTipLamports must be 0 (off) or 1000..10000000 lamports");
       break;
     case "routes": case "pause":
       only(Object.keys(DEFAULTS[key]));

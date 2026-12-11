@@ -2,7 +2,7 @@
 // Source: signatures of the vault address and of its token accounts (SPL deposits only touch
 // the token account), via the Helius RPC. A Helius webhook (or our own sends) pokes a vault for
 // an immediate pass; otherwise active vaults are polled often and idle ones rarely.
-import { PublicKey, type ParsedTransactionWithMeta, type PartiallyDecodedInstruction } from "@solana/web3.js";
+import { PublicKey, type Connection, type ConfirmedSignatureInfo, type ParsedTransactionWithMeta, type PartiallyDecodedInstruction } from "@solana/web3.js";
 import bs58 from "bs58";
 import type { Ctx } from "./ctx.ts";
 import { logError } from "./db.ts";
@@ -91,12 +91,30 @@ export function classify(tx: ParsedTransactionWithMeta, vault: string, programId
   return out;
 }
 
+/**
+ * Every signature newer than `until` (all history when there is no cursor), newest first, paging
+ * with `before`. Stops at `maxPages` pages; `complete` is false then (the oldest part is skipped).
+ */
+export async function newSignatures(conn: Pick<Connection, "getSignaturesForAddress">, address: PublicKey, until: string | undefined, pageSize = 1000, maxPages = 20) {
+  const out: ConfirmedSignatureInfo[] = [];
+  let before: string | undefined;
+  for (let i = 0; i < maxPages; i++) {
+    const page = await conn.getSignaturesForAddress(address, { until, before, limit: pageSize }, "confirmed");
+    out.push(...page);
+    if (page.length < pageSize) return { sigs: out, complete: true };
+    before = page[page.length - 1].signature;
+  }
+  return { sigs: out, complete: false };
+}
+
 export class Indexer {
   c: Ctx;
   private running = false;
   private timer: NodeJS.Timeout | null = null;
   private queue = new Set<string>();
   private lastDiscovery = new Map<string, number>();
+  /** Set once the Helius webhook is registered: active vaults then poll once a minute, not every pass. */
+  webhookLive = false;
   constructor(c: Ctx) { this.c = c; }
 
   start() { const tick = async () => { await this.cycle().catch((e) => logError(this.c.db, "indexer", e)); this.timer = setTimeout(tick, this.c.env.indexerIntervalMs); }; this.timer = setTimeout(tick, 1000); }
@@ -119,8 +137,9 @@ export class Indexer {
   async cycle() {
     const { rows } = await this.c.db.query(
       `SELECT v.address FROM vaults v JOIN users u ON u.id = v.user_id
-       WHERE v.indexed_at IS NULL OR u.last_seen > now() - interval '15 minutes' OR v.indexed_at < now() - interval '10 minutes'
-       ORDER BY v.indexed_at NULLS FIRST LIMIT 100`);
+       WHERE v.indexed_at IS NULL OR v.indexed_at < now() - interval '10 minutes'
+          OR (u.last_seen > now() - interval '15 minutes' AND v.indexed_at < now() - $1::interval)
+       ORDER BY v.indexed_at NULLS FIRST LIMIT 100`, [this.webhookLive ? "60 seconds" : "0 seconds"]);
     for (const r of rows) this.queue.add(r.address);
     await this.drain();
   }
@@ -142,7 +161,8 @@ export class Indexer {
       const r = await this.c.chain.conn.getTokenAccountsByOwner(new PublicKey(vault), { programId }, "confirmed");
       for (const a of r.value) {
         const mint = new PublicKey(a.account.data.subarray(0, 32)).toBase58();
-        await this.c.db.query("INSERT INTO token_accounts(address, vault, mint) VALUES ($1,$2,$3) ON CONFLICT (address) DO NOTHING", [a.pubkey.toBase58(), vault, mint]);
+        const r2 = await this.c.db.query("INSERT INTO token_accounts(address, vault, mint) VALUES ($1,$2,$3) ON CONFLICT (address) DO NOTHING", [a.pubkey.toBase58(), vault, mint]);
+        if (r2.rowCount) this.c.watch([a.pubkey.toBase58()]);
       }
     }
   }
@@ -152,10 +172,15 @@ export class Indexer {
     const table = which === "vault" ? "vaults" : "token_accounts";
     const { rows } = await c.db.query(`SELECT index_cursor FROM ${table} WHERE address = $1`, [address]);
     const until = rows[0]?.index_cursor ?? undefined;
-    const sigs = await c.chain.conn.getSignaturesForAddress(new PublicKey(address), { until, limit: 200 }, "confirmed");
+    const { sigs, complete } = await newSignatures(c.chain.conn, new PublicKey(address), until);
     if (!sigs.length) return;
+    if (!complete) await logError(c.db, "indexer", new Error(`${address}: more than ${sigs.length} new signatures in one pass; older ones skipped`));
     const pid = c.chain.program.programId.toBase58();
-    for (const s of [...sigs].reverse()) {
+    const ordered = [...sigs].reverse(); // oldest first
+    for (let n = 0; n < ordered.length; n++) {
+      const s = ordered[n];
+      // move the cursor as we go, so a crash mid-way resumes where it stopped
+      if (n > 0 && n % 50 === 0) await c.db.query(`UPDATE ${table} SET index_cursor = $2 WHERE address = $1`, [address, ordered[n - 1].signature]);
       const tx = await c.chain.conn.getParsedTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
       if (!tx) continue;
       for (const e of classify(tx, vault, pid)) {
