@@ -163,6 +163,10 @@ pub fn process(program_id: &Address, accounts: &mut [AccountView], d: &[u8]) -> 
         ix::LAUNCH_CLAIM => launch_claim(program_id, a),
         ix::LAUNCH_ADMIN => launch_admin(program_id, a, rest),
         ix::BUYBACK_BURN => buyback_burn(program_id, a, rest),
+        ix::MANDATE_CREATE => mandate_create(program_id, a, rest),
+        ix::MANDATE_SETTLE => mandate_settle(program_id, a),
+        ix::MANDATE_CLOSE => mandate_close(program_id, a),
+        ix::MANDATE_SWEEP => mandate_sweep(program_id, a),
         _ => Err(e(err::BAD_INSTRUCTION)),
     }
 }
@@ -243,11 +247,16 @@ fn create_vault(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     Ok(())
 }
 
-/// Sign CPIs as the vault PDA.
+/// Sign CPIs as the vault PDA, or as a mandate PDA (its trading account).
 fn with_vault_signer<R>(vault: &AccountView, f: impl FnOnce(&[Signer]) -> R) -> R {
     let v = data(vault);
-    let id: [u8; 32] = *rd_32(v, vault::ID);
     let b = [v[vault::BUMP]];
+    if v[0] == DISC_MANDATE {
+        let (vk, sk) = (*rd_32(v, session::VAULT), *rd_32(v, session::KEY));
+        let seeds = [Seed::from(SEED_MANDATE), Seed::from(&vk), Seed::from(&sk), Seed::from(&b)];
+        return f(&[Signer::from(&seeds)]);
+    }
+    let id: [u8; 32] = *rd_32(v, vault::ID);
     let seeds = [Seed::from(SEED_VAULT), Seed::from(&id), Seed::from(&b)];
     f(&[Signer::from(&seeds)])
 }
@@ -447,7 +456,16 @@ fn create_session(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     authorize(pid, vault, buf, authority, action::CREATE_SESSION, &[d])
 }
 
+/// A session key's state. A mandate is its own session: it is only accepted as the session
+/// of itself (the trading account of a `session_swap`), and only while open.
 fn load_session<'a>(pid: &Address, vault: &AccountView, sess: &'a AccountView) -> Result<&'a mut [u8], ProgramError> {
+    if sess.owned_by(pid) && data(sess).first() == Some(&DISC_MANDATE) {
+        owned(sess, pid, DISC_MANDATE, mandate::LEN)?;
+        req!(sess.address() == vault.address(), err::BAD_ACCOUNT);
+        let s = data_mut(sess);
+        req!(s[mandate::CLOSED] == 0, err::MANDATE_CLOSED);
+        return Ok(s);
+    }
     owned(sess, pid, DISC_SESSION, session::LEN)?;
     let s = data_mut(sess);
     req!(rd_32(s, session::VAULT) == key(vault), err::BAD_ACCOUNT);
@@ -639,12 +657,19 @@ fn session_gate<'a>(
 /// 5 wsol_tmp (w, PDA ["wsol", vault]), 6 wsol_mint, 7 vault_token (w), 8 mint,
 /// 9 treasury (w), 10 token_program (SPL Token), 11 system, 12 router, 13.. route accounts.
 /// Vaults that launched a coin pass the mint's launch PDA at 13 (route accounts from 14).
+/// Lend your bag: a mandate trades as accounts 3 and 4 both (it is the trading account and
+/// its own session); it also tracks which mints it holds.
 ///
 /// Data: side u8, route u8, fee_bps u16, amount_in u64, min_out u64, quote_out u64,
 /// wsol_bump u8, router_ix_data...
 fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     let [sk, relayer, cfg, vault, sess, wsol, wsol_mint, vtok, mint, treasury, tp, _sys, router] = accs::<13>(a)?;
-    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    let is_mandate = data(vault).first() == Some(&DISC_MANDATE);
+    if is_mandate {
+        owned(vault, pid, DISC_MANDATE, mandate::LEN)?;
+    } else {
+        owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    }
     let (la, route_accs) = if launched(vault) { (a.get(13), a.get(14..).unwrap_or(&[])) } else { (None, &a[13..]) };
     req!(!launched(vault) || la.is_some(), err::BAD_ACCOUNT);
     req!(d.len() >= 29, err::BAD_INSTRUCTION);
@@ -701,7 +726,7 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     // accounts of the next CPI. So the input SOL goes in while the PDA is still a plain
     // system account, a 0-lamport system transfer wsol->vault syncs both sides, and
     // InitializeAccount3 then sets the native amount = lamports - rent (no SyncNative).
-    let vault_rent = rent_min(vault::LEN)?;
+    let vault_rent = rent_min(vault.data_len())?;
     let wsol_rent = rent_min(token_acc::LEN)?;
     let wb = [wsol_bump];
     let wseeds = [Seed::from(SEED_WSOL), Seed::from(&vk), Seed::from(&wb)];
@@ -782,6 +807,9 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     s[session::VOLUME..session::VOLUME + 8].copy_from_slice(&vol.to_le_bytes());
     let tr = rd_u64(s, session::TRADES).saturating_add(1);
     s[session::TRADES..session::TRADES + 8].copy_from_slice(&tr.to_le_bytes());
+    if is_mandate {
+        track_position(s, m, sd, t1)?;
+    }
     Ok(())
 }
 
@@ -794,7 +822,8 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
 
 #[inline(always)]
 fn launched(vault: &AccountView) -> bool {
-    data(vault)[vault::LAUNCHES] != 0
+    let v = data(vault);
+    v[0] == DISC_VAULT && v[vault::LAUNCHES] != 0
 }
 
 fn rd_u16(d: &[u8], o: usize) -> u16 {
@@ -1073,4 +1102,179 @@ fn buyback_burn(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     x[1..].copy_from_slice(&t1.to_le_bytes());
     let metas = [InstructionAccount::writable(bt.address()), InstructionAccount::writable(mint.address()), InstructionAccount::readonly_signer(bb.address())];
     buyback_signer(lcfg, |sg| token_cpi(mtp, &x, &metas, &[bt, mint, bb], sg))
+}
+
+// ---------- Lend your bag ----------
+//
+// The owner funds a mandate (a separate PDA trading account) from the vault under terms
+// signed with SHRINCS: trader key, payout address, amount, share of profit, session rules.
+// The trader trades it through `session_swap`; nothing in it can leave except back to the
+// vault and the trader's share, which is paid only when no position is open (realized
+// profit) and only above the high-water mark.
+
+fn mandate_pos_find(s: &[u8], m: &[u8; 32]) -> Option<usize> {
+    (0..s[mandate::N_POS] as usize).find(|&i| rd_32(s, mandate::POS + 32 * i) == m)
+}
+
+fn mandate_pos_remove(s: &mut [u8], i: usize) {
+    let n = s[mandate::N_POS] as usize - 1;
+    let (at, last) = (mandate::POS + 32 * i, mandate::POS + 32 * n);
+    s.copy_within(last..last + 32, at);
+    s[last..last + 32].fill(0);
+    s[mandate::N_POS] = n as u8;
+}
+
+/// Buy: the mint becomes an open position. Sell that empties the token account: closed.
+fn track_position(s: &mut [u8], m: &[u8; 32], sd: u8, left: u64) -> ProgramResult {
+    let at = mandate_pos_find(s, m);
+    if sd == side::BUY && at.is_none() {
+        let n = s[mandate::N_POS] as usize;
+        req!(n < MAX_POSITIONS, err::MANDATE_FULL);
+        s[mandate::POS + 32 * n..mandate::POS + 32 * n + 32].copy_from_slice(m);
+        s[mandate::N_POS] = n as u8 + 1;
+    } else if let (side::SELL, 0, Some(i)) = (sd, left, at) {
+        mandate_pos_remove(s, i);
+    }
+    Ok(())
+}
+
+fn load_mandate<'a>(pid: &Address, md: &'a AccountView) -> Result<&'a mut [u8], ProgramError> {
+    owned(md, pid, DISC_MANDATE, mandate::LEN)?;
+    Ok(data_mut(md))
+}
+
+/// Pay the trader's share of realized profit above the high-water mark. `soft`: skip
+/// (rather than fail) when the payout account can't take it, so closing never blocks.
+fn mandate_pay(md: &AccountView, payout: &AccountView, soft: bool) -> ProgramResult {
+    let s = data_mut(md);
+    req!(rd_32(s, mandate::PAYOUT) == key(payout), err::BAD_ACCOUNT);
+    req!(s[mandate::N_POS] == 0, err::MANDATE_OPEN);
+    let equity = md.lamports().saturating_sub(rent_min(mandate::LEN)?);
+    let pay = mandate_due(equity, rd_u64(s, mandate::HWM), rd_u16(s, mandate::SHARE_BPS));
+    if pay == 0 {
+        return Ok(());
+    }
+    if soft && (payout.executable() || payout.lamports().saturating_add(pay) < rent_min(payout.data_len())?) {
+        return Ok(());
+    }
+    mv(md, payout, pay)?;
+    s[mandate::HWM..mandate::HWM + 8].copy_from_slice(&(equity - pay).to_le_bytes());
+    let paid = rd_u64(s, mandate::PAID).saturating_add(pay);
+    s[mandate::PAID..mandate::PAID + 8].copy_from_slice(&paid.to_le_bytes());
+    Ok(())
+}
+
+/// SHRINCS-signed. The vault funds the mandate with `amount` plus its rent (rent comes back
+/// to the vault on close). [vault (w), sigbuf (w), authority (w), mandate (w), system]
+/// data: trader_key[32], payout[32], amount u64, share_bps u16, rules
+fn mandate_create(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [vault, buf, authority, md, _sys] = accs::<5>(a)?;
+    req!(d.len() > mandate::P_RULES, err::BAD_INSTRUCTION);
+    let sk = &d[..32];
+    let amount = rd_u64(d, 64);
+    let share = rd_u16(d, 72);
+    let r = &d[mandate::P_RULES..];
+    check_rules(r).ok_or(e(err::BAD_RULES))?;
+    req!(amount > 0 && share <= MAX_SHARE_BPS, err::BAD_RULES);
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    let (addr, bump) = pda(&[SEED_MANDATE, key(vault), sk], pid)?;
+    req!(addr == *md.address(), err::BAD_PDA);
+    req!(&d[32..64] != key(md).as_slice() && &d[32..64] != key(vault).as_slice(), err::BAD_ACCOUNT);
+    req!(md.data_len() == 0 && md.owned_by(&Address::new_from_array(SYSTEM_PROGRAM)), err::BAD_ACCOUNT);
+    let b = [bump];
+    let vk = *key(vault);
+    let seeds = [Seed::from(SEED_MANDATE), Seed::from(&vk), Seed::from(sk), Seed::from(&b)];
+    // Same dance as launch_create: direct move into the still-system-owned PDA, a 0-lamport
+    // system transfer so the next CPI sees both sides balanced, then allocate + assign.
+    mv(vault, md, rent_min(mandate::LEN)?.checked_add(amount).ok_or(e(err::MATH))?)?;
+    req!(vault.lamports() >= rent_min(vault::LEN)?, err::INSUFFICIENT_FUNDS);
+    sys_transfer(md, vault, 0, &[Signer::from(&seeds)])?;
+    sys_space_owner(md, mandate::LEN, pid.as_array(), &[Signer::from(&seeds)])?;
+    // Anything pre-sent to the address counts as deposit, so it is never paid out as profit.
+    let deposit = md.lamports() - rent_min(mandate::LEN)?;
+    let s = data_mut(md);
+    s[0] = DISC_MANDATE;
+    s[session::BUMP] = bump;
+    write_rules(s, r);
+    s[session::VAULT..session::VAULT + 32].copy_from_slice(key(vault));
+    s[session::KEY..session::KEY + 32].copy_from_slice(sk);
+    s[session::RENT_PAYER..session::RENT_PAYER + 32].copy_from_slice(&vk);
+    s[mandate::PAYOUT..mandate::PAYOUT + 32].copy_from_slice(&d[32..64]);
+    s[mandate::SHARE_BPS..mandate::SHARE_BPS + 2].copy_from_slice(&share.to_le_bytes());
+    s[mandate::HWM..mandate::HWM + 8].copy_from_slice(&deposit.to_le_bytes());
+    s[mandate::DEPOSIT..mandate::DEPOSIT + 8].copy_from_slice(&deposit.to_le_bytes());
+    s[mandate::CREATED_AT..mandate::CREATED_AT + 8].copy_from_slice(&Clock::get()?.unix_timestamp.to_le_bytes());
+    authorize(pid, vault, buf, authority, action::CREATE_MANDATE, &[d])
+}
+
+/// Pay the trader's due share. Anyone may call: the share only goes to the signed payout
+/// address, and only when no position is open. [mandate (w), payout (w), config]
+fn mandate_settle(pid: &Address, a: &[AccountView]) -> ProgramResult {
+    let [md, payout, cfg] = accs::<3>(a)?;
+    not_paused(pid, cfg)?;
+    let s = load_mandate(pid, md)?;
+    req!(s[mandate::CLOSED] == 0, err::MANDATE_CLOSED);
+    mandate_pay(md, payout, false)
+}
+
+/// Close a mandate: the guardian at any time, anyone once it has expired. With no position
+/// open the trader is paid their due share first; then all SOL goes back to the vault.
+/// Open positions stay in the mandate's token accounts until `mandate_sweep` moves them to
+/// the vault. Never paused. [signer, vault (w), mandate (w), payout (w)]
+fn mandate_close(pid: &Address, a: &[AccountView]) -> ProgramResult {
+    let [g, vault, md, payout] = accs::<4>(a)?;
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    let s = load_mandate(pid, md)?;
+    req!(rd_32(s, session::VAULT) == key(vault), err::BAD_ACCOUNT);
+    req!(s[mandate::CLOSED] == 0, err::MANDATE_CLOSED);
+    let expired = Clock::get()?.unix_timestamp >= rd_u64(s, session::RULES + rules::EXPIRES_AT) as i64;
+    req!(expired || (g.is_signer() && rd_32(data(vault), vault::GUARDIAN) == key(g)), err::UNAUTHORIZED);
+    let flat = s[mandate::N_POS] == 0;
+    if flat {
+        mandate_pay(md, payout, true)?;
+    }
+    s[mandate::CLOSED] = 1;
+    let back = md.lamports().saturating_sub(rent_min(mandate::LEN)?);
+    mv(md, vault, back)?;
+    if flat {
+        close(md, vault)?;
+    }
+    Ok(())
+}
+
+/// After close: move one open position to the vault's token account and close the
+/// mandate's (rent to the vault); the last sweep closes the mandate. Anyone may call:
+/// everything only goes to the vault.
+/// [mandate (w), vault (w), from (w, mandate token account), mint, to (w, vault token account),
+/// token_program]
+fn mandate_sweep(pid: &Address, a: &[AccountView]) -> ProgramResult {
+    let [md, vault, from, mint, to, tp] = accs::<6>(a)?;
+    let s = load_mandate(pid, md)?;
+    req!(s[mandate::CLOSED] == 1, err::MANDATE_CLOSED);
+    req!(rd_32(s, session::VAULT) == key(vault), err::BAD_ACCOUNT);
+    let tpk = *key(tp);
+    req!((tpk == TOKEN_PROGRAM || tpk == TOKEN_2022_PROGRAM) && mint.owned_by(tp.address()) && mint.data_len() >= 82, err::BAD_MINT);
+    let m = *key(mint);
+    let amount = check_token_acc(from, &m, key(md))?;
+    check_token_acc(to, &m, key(vault))?;
+    let mut x = [0u8; 10];
+    x[0] = 12; // TransferChecked
+    x[1..9].copy_from_slice(&amount.to_le_bytes());
+    x[9] = data(mint)[44];
+    let metas = [
+        InstructionAccount::writable(from.address()),
+        InstructionAccount::readonly(mint.address()),
+        InstructionAccount::writable(to.address()),
+        InstructionAccount::readonly_signer(md.address()),
+    ];
+    with_vault_signer(md, |sg| token_cpi(tp, &x, &metas, &[from, mint, to, md], sg))?;
+    let metas = [InstructionAccount::writable(from.address()), InstructionAccount::writable(vault.address()), InstructionAccount::readonly_signer(md.address())];
+    with_vault_signer(md, |sg| token_cpi(tp, &[9], &metas, &[from, vault, md], sg))?;
+    if let Some(i) = mandate_pos_find(s, &m) {
+        mandate_pos_remove(s, i);
+    }
+    if s[mandate::N_POS] == 0 {
+        close(md, vault)?;
+    }
+    Ok(())
 }

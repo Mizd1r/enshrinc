@@ -28,9 +28,10 @@ export const IX = {
   WITHDRAW_SOL: 6, WITHDRAW_SPL: 7, CREATE_SESSION: 8, UPDATE_SESSION: 9, REVOKE_SESSION: 10,
   REVOKE_SESSION_GUARDIAN: 11, SESSION_SWAP: 12,
   LAUNCH_CREATE: 13, LAUNCH_TIGHTEN: 14, LAUNCH_CLAIM: 15, LAUNCH_ADMIN: 16, BUYBACK_BURN: 17,
+  MANDATE_CREATE: 18, MANDATE_SETTLE: 19, MANDATE_CLOSE: 20, MANDATE_SWEEP: 21,
 } as const;
 export const CFG_FIELD = { ADMIN: 0, TREASURY: 1, RELAYER: 2, PAUSED: 3 } as const;
-export const ACTION = { WITHDRAW_SOL: 1, WITHDRAW_SPL: 2, CREATE_SESSION: 3, UPDATE_SESSION: 4, REVOKE_SESSION: 5 } as const;
+export const ACTION = { WITHDRAW_SOL: 1, WITHDRAW_SPL: 2, CREATE_SESSION: 3, UPDATE_SESSION: 4, REVOKE_SESSION: 5, CREATE_MANDATE: 6 } as const;
 export const SIDE = { BUY: 0, SELL: 1 } as const;
 export const MODE = { ALLOWLIST: 0, ANY: 1 } as const;
 export const SHAPE_BALANCED = 1;
@@ -51,6 +52,8 @@ export const ERRORS: Record<number, string> = {
   33: "This pump.fun / PumpSwap route is not supported for this token",
   34: "Launch rules: token withdrawals are locked for this coin", 35: "Launch rules: daily sell limit reached",
   36: "Launch rules can only be tightened", 37: "Launch: the coin's creator is not this wallet",
+  38: "Mandate has open positions: the trader's share is paid only from realized profit",
+  39: "Mandate holds the maximum number of open positions", 40: "Mandate is closed",
 };
 
 /** Direct routes: worst-case venue fee the program allows for (state.rs VENUE_FEE_CAP_BPS). */
@@ -74,7 +77,7 @@ export function venueIdealOut(side: number, solRes: bigint, tokRes: bigint, amou
 
 const enc = new TextEncoder();
 const SEED = { CONFIG: enc.encode("config"), VAULT: enc.encode("vault"), SIGBUF: enc.encode("sigbuf"), SESSION: enc.encode("session"), WSOL: enc.encode("wsol"),
-  LAUNCH: enc.encode("launch"), LAUNCH_CFG: enc.encode("launch_cfg"), BUYBACK: enc.encode("buyback"), BUYBACK_WSOL: enc.encode("buyback_wsol") };
+  LAUNCH: enc.encode("launch"), LAUNCH_CFG: enc.encode("launch_cfg"), BUYBACK: enc.encode("buyback"), BUYBACK_WSOL: enc.encode("buyback_wsol"), MANDATE: enc.encode("mandate") };
 
 // ---------- bytes ----------
 export const u16 = (n: number) => { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, n, true); return b; };
@@ -100,7 +103,15 @@ export const SIGBUF = { HDR: 112 };
 export const RULES = { MINTS: 29, MAX_LEN: 29 + 32 * MAX_MINTS };
 const S_RULES = 2;
 export const SESSION = { RULES: S_RULES, VAULT: S_RULES + RULES.MAX_LEN, get KEY() { return this.VAULT + 32; }, get RENT_PAYER() { return this.KEY + 32; }, get DAY() { return this.RENT_PAYER + 32; }, get SPENT_TODAY() { return this.DAY + 8; }, get VOLUME() { return this.SPENT_TODAY + 8; }, get TRADES() { return this.VOLUME + 8; }, get LEN() { return this.TRADES + 8; } };
-export const DISC = { CONFIG: 1, VAULT: 2, SIGBUF: 3, SESSION: 4, LAUNCH: 5, LAUNCH_CFG: 6 };
+export const DISC = { CONFIG: 1, VAULT: 2, SIGBUF: 3, SESSION: 4, LAUNCH: 5, LAUNCH_CFG: 6, MANDATE: 7 };
+/** Lend your bag: mandate layout (state.rs `mandate`): the session layout, then the terms and state. */
+export const MAX_SHARE_BPS = 5000;
+export const MAX_POSITIONS = 8;
+const M_PAYOUT = S_RULES + RULES.MAX_LEN + 32 * 3 + 8 * 4; // = SESSION.LEN
+export const MANDATE = { PAYOUT: M_PAYOUT, SHARE_BPS: M_PAYOUT + 32, CLOSED: M_PAYOUT + 34, N_POS: M_PAYOUT + 35, HWM: M_PAYOUT + 40, DEPOSIT: M_PAYOUT + 48,
+  PAID: M_PAYOUT + 56, CREATED_AT: M_PAYOUT + 64, POS: M_PAYOUT + 72, LEN: M_PAYOUT + 72 + 32 * MAX_POSITIONS };
+/** Trader's share of `equity` above `hwm` (state.rs `mandate_due`). */
+export const mandateDue = (equity: bigint, hwm: bigint, shareBps: number) => (equity > hwm ? ((equity - hwm) * BigInt(Math.min(shareBps, MAX_SHARE_BPS))) / 10_000n : 0n);
 
 export interface Rules {
   mode: number; // MODE.ALLOWLIST | MODE.ANY
@@ -144,6 +155,7 @@ export class Enshrinc {
   launchCfgPda() { return PublicKey.findProgramAddressSync([SEED.LAUNCH_CFG], this.programId)[0]; }
   buybackPda() { return PublicKey.findProgramAddressSync([SEED.BUYBACK], this.programId)[0]; }
   buybackWsolPda() { return PublicKey.findProgramAddressSync([SEED.BUYBACK_WSOL], this.programId); }
+  mandatePda(vault: PublicKey, traderKey: PublicKey) { return PublicKey.findProgramAddressSync([SEED.MANDATE, vault.toBytes(), traderKey.toBytes()], this.programId)[0]; }
 
   /** The exact bytes a SHRINCS key signs: program_id ‖ vault ‖ action ‖ nonce ‖ params. */
   message(vault: PublicKey, action: number, nonce: bigint, ...params: Uint8Array[]) {
@@ -155,6 +167,8 @@ export class Enshrinc {
     createSession: (key: PublicKey, r: Rules) => cat(key.toBytes(), encodeRules(r)),
     updateSession: (key: PublicKey, r: Rules) => cat(key.toBytes(), encodeRules(r)),
     revokeSession: (key: PublicKey) => key.toBytes(),
+    createMandate: (key: PublicKey, payout: PublicKey, amount: bigint, shareBps: number, r: Rules) =>
+      cat(key.toBytes(), payout.toBytes(), u64(amount), u16(shareBps), encodeRules(r)),
   };
 
   private ix(keys: AccountMeta[], data: Uint8Array) { return new TransactionInstruction({ programId: this.programId, keys, data: Buffer.from(data) }); }
@@ -234,6 +248,8 @@ export class Enshrinc {
     routeKeys: AccountMeta[]; routeData: Uint8Array;
     /** The vault launched a coin: the mint's launch PDA goes at index 13. */
     launched?: boolean;
+    /** Lend your bag: `vault` is a mandate (the trader's trading account), which is also its own session. */
+    mandate?: boolean;
   }) {
     const M = Enshrinc.m;
     const [wsol, wsolBump] = this.wsolPda(a.vault);
@@ -241,9 +257,9 @@ export class Enshrinc {
     if (!router) throw new Error("bad route");
     const keys = [
       M(a.sessionKey, true, false), M(a.relayer, true, true), M(this.configPda(), false, false), M(a.vault, false, true),
-      M(this.sessionPda(a.vault, a.sessionKey), false, true), M(wsol, false, true), M(WSOL_MINT, false, false), M(a.vaultToken, false, true),
+      M(a.mandate ? a.vault : this.sessionPda(a.vault, a.sessionKey), false, true), M(wsol, false, true), M(WSOL_MINT, false, false), M(a.vaultToken, false, true),
       M(a.mint, false, false), M(a.treasury, false, true), M(TOKEN_PROGRAM, false, false), M(SystemProgram.programId, false, false), M(router, false, false),
-      ...(a.launched ? [M(this.launchPda(a.mint), false, true)] : []),
+      ...(a.launched && !a.mandate ? [M(this.launchPda(a.mint), false, true)] : []),
       // the vault signs inside our CPI, never at the top level
       ...a.routeKeys.map((k) => ({ ...k, isSigner: k.pubkey.equals(a.vault) ? false : k.isSigner })),
     ];
@@ -300,6 +316,31 @@ export class Enshrinc {
       ...a.routeKeys.map((k) => ({ ...k, isSigner: k.pubkey.equals(bb) ? false : k.isSigner })),
     ], cat(Uint8Array.from([IX.BUYBACK_BURN, a.route]), u64(a.amountIn), u64(a.minOut), Uint8Array.from([wb]), a.routeData));
   }
+
+  // ---------- Lend your bag ----------
+  /** SHRINCS-signed mandate: the vault funds `amount` (+ rent) into ["mandate", vault, traderKey]. */
+  mandateCreate(authority: PublicKey, vault: PublicKey, traderKey: PublicKey, payout: PublicKey, amount: bigint, shareBps: number, r: Rules) {
+    const M = Enshrinc.m;
+    return this.ix([M(vault, false, true), M(this.sigbufPda(vault, authority), false, true), M(authority, false, true),
+      M(this.mandatePda(vault, traderKey), false, true), M(SystemProgram.programId, false, false)],
+      cat(Uint8Array.from([IX.MANDATE_CREATE]), Enshrinc.params.createMandate(traderKey, payout, amount, shareBps, r)));
+  }
+  /** Permissionless: pay the trader's due share (no open positions, above the high-water mark). */
+  mandateSettle(mandate: PublicKey, payout: PublicKey) {
+    const M = Enshrinc.m;
+    return this.ix([M(mandate, false, true), M(payout, false, true), M(this.configPda(), false, false)], Uint8Array.from([IX.MANDATE_SETTLE]));
+  }
+  /** Guardian any time; anyone after expiry (`signer` then need not sign). */
+  mandateClose(signer: PublicKey, vault: PublicKey, mandate: PublicKey, payout: PublicKey, isSigner = true) {
+    const M = Enshrinc.m;
+    return this.ix([M(signer, isSigner, false), M(vault, false, true), M(mandate, false, true), M(payout, false, true)], Uint8Array.from([IX.MANDATE_CLOSE]));
+  }
+  /** Permissionless after close: one position -> the vault's token account (must exist). */
+  mandateSweep(mandate: PublicKey, vault: PublicKey, mint: PublicKey, tokenProgram = TOKEN_PROGRAM) {
+    const M = Enshrinc.m;
+    return this.ix([M(mandate, false, true), M(vault, false, true), M(ata(mandate, mint, tokenProgram), false, true), M(mint, false, false),
+      M(ata(vault, mint, tokenProgram), false, true), M(tokenProgram, false, false)], Uint8Array.from([IX.MANDATE_SWEEP]));
+  }
 }
 
 // ---------- decoders ----------
@@ -316,7 +357,7 @@ export function decodeConfig(d: Uint8Array): ConfigState {
 }
 export interface SessionState { rules: Rules; vault: PublicKey; key: PublicKey; rentPayer: PublicKey; day: bigint; spentToday: bigint; volume: bigint; trades: bigint }
 export function decodeSession(d: Uint8Array): SessionState {
-  if (d.length < SESSION.LEN || d[0] !== DISC.SESSION) throw new Error("not a session");
+  if (d.length < SESSION.LEN || (d[0] !== DISC.SESSION && d[0] !== DISC.MANDATE)) throw new Error("not a session");
   const S = SESSION;
   return { rules: decodeRules(d.slice(S.RULES, S.RULES + RULES.MAX_LEN)), vault: new PublicKey(d.slice(S.VAULT, S.VAULT + 32)), key: new PublicKey(d.slice(S.KEY, S.KEY + 32)),
     rentPayer: new PublicKey(d.slice(S.RENT_PAYER, S.RENT_PAYER + 32)), day: rdU64(d, S.DAY), spentToday: rdU64(d, S.SPENT_TODAY), volume: rdU64(d, S.VOLUME), trades: rdU64(d, S.TRADES) };
@@ -342,6 +383,17 @@ export function decodeLaunchCfg(d: Uint8Array): LaunchCfgState {
   return { bps: d[LAUNCH_CFG.BPS] | (d[LAUNCH_CFG.BPS + 1] << 8), mint: m.every((x) => x === 0) ? null : new PublicKey(m) };
 }
 /** Remaining daily allowance of a session key at unix time `now`. */
+export interface MandateState extends SessionState {
+  payout: PublicKey; shareBps: number; closed: boolean; positions: PublicKey[]; hwm: bigint; deposit: bigint; paid: bigint; createdAt: number;
+}
+export function decodeMandate(d: Uint8Array): MandateState {
+  const n = d[MANDATE.N_POS];
+  return {
+    ...decodeSession(d), payout: new PublicKey(d.slice(MANDATE.PAYOUT, MANDATE.PAYOUT + 32)), shareBps: rdU16(d, MANDATE.SHARE_BPS), closed: d[MANDATE.CLOSED] !== 0,
+    positions: Array.from({ length: n }, (_, i) => new PublicKey(d.slice(MANDATE.POS + 32 * i, MANDATE.POS + 32 * i + 32))),
+    hwm: rdU64(d, MANDATE.HWM), deposit: rdU64(d, MANDATE.DEPOSIT), paid: rdU64(d, MANDATE.PAID), createdAt: Number(rdI64(d, MANDATE.CREATED_AT)),
+  };
+}
 export function dailyLeft(s: SessionState, now: number) {
   const day = BigInt(Math.floor(now / 86400));
   return s.rules.dailyLamports - (s.day === day ? s.spentToday : 0n);
@@ -382,11 +434,12 @@ export type OwnerAction =
   | { kind: "withdraw_spl"; mint: PublicKey; to: PublicKey; amount: bigint; tokenProgram?: PublicKey }
   | { kind: "create_session"; key: PublicKey; rules: Rules }
   | { kind: "update_session"; key: PublicKey; rules: Rules }
-  | { kind: "revoke_session"; key: PublicKey };
+  | { kind: "revoke_session"; key: PublicKey }
+  | { kind: "create_mandate"; key: PublicKey; payout: PublicKey; amount: bigint; shareBps: number; rules: Rules };
 
 export const ACTION_OF: Record<OwnerAction["kind"], number> = {
   withdraw_sol: ACTION.WITHDRAW_SOL, withdraw_spl: ACTION.WITHDRAW_SPL, create_session: ACTION.CREATE_SESSION,
-  update_session: ACTION.UPDATE_SESSION, revoke_session: ACTION.REVOKE_SESSION,
+  update_session: ACTION.UPDATE_SESSION, revoke_session: ACTION.REVOKE_SESSION, create_mandate: ACTION.CREATE_MANDATE,
 };
 /** SPL withdrawals go to the recipient's associated token account. */
 export function actionParams(a: OwnerAction): Uint8Array {
@@ -396,6 +449,7 @@ export function actionParams(a: OwnerAction): Uint8Array {
     case "create_session": return Enshrinc.params.createSession(a.key, a.rules);
     case "update_session": return Enshrinc.params.updateSession(a.key, a.rules);
     case "revoke_session": return Enshrinc.params.revokeSession(a.key);
+    case "create_mandate": return Enshrinc.params.createMandate(a.key, a.payout, a.amount, a.shareBps, a.rules);
   }
 }
 export function actionMessage(p: Enshrinc, vault: PublicKey, nonce: bigint, a: OwnerAction) {
@@ -412,6 +466,7 @@ export function actionInstruction(p: Enshrinc, authority: PublicKey, vault: Publ
     case "create_session": return p.createSession(authority, vault, a.key, a.rules);
     case "update_session": return p.updateSession(authority, vault, a.key, a.rules);
     case "revoke_session": return p.revokeSession(authority, vault, a.key, rentDest);
+    case "create_mandate": return p.mandateCreate(authority, vault, a.key, a.payout, a.amount, a.shareBps, a.rules);
   }
 }
 /** JSON form used by the HTTP API (amounts as decimal strings, keys as base58). */
@@ -423,6 +478,11 @@ export function actionFromJson(j: any): OwnerAction {
     case "withdraw_spl": return { kind: j.kind, mint: pk(j.mint), to: pk(j.to), amount: amt(j.amount), tokenProgram: j.tokenProgram ? pk(j.tokenProgram) : undefined };
     case "create_session": case "update_session": return { kind: j.kind, key: pk(j.key), rules: rulesFromJson(j.rules) };
     case "revoke_session": return { kind: j.kind, key: pk(j.key) };
+    case "create_mandate": {
+      const share = Number(j.shareBps);
+      if (!Number.isInteger(share) || share < 0 || share > MAX_SHARE_BPS) throw new Error("shareBps must be 0..5000");
+      return { kind: j.kind, key: pk(j.key), payout: pk(j.payout), amount: amt(j.amount), shareBps: share, rules: rulesFromJson(j.rules) };
+    }
     default: throw new Error("unknown action kind");
   }
 }

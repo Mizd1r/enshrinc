@@ -116,6 +116,11 @@ pub mod ix {
     pub const LAUNCH_CLAIM: u8 = 15;
     pub const LAUNCH_ADMIN: u8 = 16;
     pub const BUYBACK_BURN: u8 = 17;
+    // Lend your bag
+    pub const MANDATE_CREATE: u8 = 18;
+    pub const MANDATE_SETTLE: u8 = 19;
+    pub const MANDATE_CLOSE: u8 = 20;
+    pub const MANDATE_SWEEP: u8 = 21;
 }
 
 /// `SetConfig` field selector.
@@ -133,6 +138,7 @@ pub mod action {
     pub const CREATE_SESSION: u8 = 3;
     pub const UPDATE_SESSION: u8 = 4;
     pub const REVOKE_SESSION: u8 = 5;
+    pub const CREATE_MANDATE: u8 = 6;
 }
 
 pub mod side {
@@ -149,6 +155,7 @@ pub const DISC_SIGBUF: u8 = 3;
 pub const DISC_SESSION: u8 = 4;
 pub const DISC_LAUNCH: u8 = 5;
 pub const DISC_LAUNCH_CFG: u8 = 6;
+pub const DISC_MANDATE: u8 = 7;
 
 // ---- PDA seeds ----
 pub const SEED_CONFIG: &[u8] = b"config";
@@ -160,6 +167,7 @@ pub const SEED_LAUNCH: &[u8] = b"launch";
 pub const SEED_LAUNCH_CFG: &[u8] = b"launch_cfg";
 pub const SEED_BUYBACK: &[u8] = b"buyback";
 pub const SEED_BUYBACK_WSOL: &[u8] = b"buyback_wsol";
+pub const SEED_MANDATE: &[u8] = b"mandate";
 
 /// Config: [disc, bump, paused, _pad5] admin(8..40) treasury(40..72) relayer(72..104)
 pub mod config {
@@ -294,6 +302,40 @@ pub fn launch_limit(supply: u64, sell_bps: u16) -> u64 {
     ((supply as u128 * sell_bps.min(10_000) as u128) / 10_000) as u64
 }
 
+// ---------------- Lend your bag ----------------
+
+/// Most a mandate can give the trader: 50% of the profit above the high-water mark.
+pub const MAX_SHARE_BPS: u16 = 5_000;
+/// Open positions (mints) a mandate may hold at once.
+pub const MAX_POSITIONS: usize = 8;
+
+/// Mandate, PDA ["mandate", vault, trader_key]: a separate trading account funded from the
+/// vault (amount + rent; rent payer = the vault). It starts with the session key layout (so `session_swap` runs on it unchanged:
+/// rules, vault, key, rent payer, day, spent today, volume, trades), then:
+/// payout(32) share_bps u16, closed u8, n_pos u8, _pad4, hwm u64, deposit u64, paid u64,
+/// created_at i64, positions [MAX_POSITIONS][32].
+/// Equity = lamports - rent. The trader's share is paid only when no position is open.
+pub mod mandate {
+    use super::session;
+    pub const PAYOUT: usize = session::LEN; // 415
+    pub const SHARE_BPS: usize = PAYOUT + 32;
+    pub const CLOSED: usize = SHARE_BPS + 2;
+    pub const N_POS: usize = CLOSED + 1;
+    pub const HWM: usize = N_POS + 5;
+    pub const DEPOSIT: usize = HWM + 8;
+    pub const PAID: usize = DEPOSIT + 8;
+    pub const CREATED_AT: usize = PAID + 8;
+    pub const POS: usize = CREATED_AT + 8;
+    pub const LEN: usize = POS + 32 * super::MAX_POSITIONS;
+    /// Signed `params` of `CREATE_MANDATE`: key, payout, amount u64, share u16, then rules.
+    pub const P_RULES: usize = 32 + 32 + 8 + 2;
+}
+
+/// Trader's share of `equity` above `hwm` (0 when not above).
+pub fn mandate_due(equity: u64, hwm: u64, share_bps: u16) -> u64 {
+    ((equity.saturating_sub(hwm) as u128 * share_bps.min(MAX_SHARE_BPS) as u128) / 10_000) as u64
+}
+
 /// SPL Token / Token-2022 account base layout.
 pub mod token_acc {
     pub const LEN: usize = 165;
@@ -349,6 +391,12 @@ pub mod err {
     pub const LAUNCH_LOOSEN: u32 = 36;
     /// Launch: the coin's creator isn't the vault (or the create instruction is wrong).
     pub const LAUNCH_BAD_COIN: u32 = 37;
+    /// Mandate: positions are open (the trader's share is paid only from realized profit).
+    pub const MANDATE_OPEN: u32 = 38;
+    /// Mandate: no room for another open position.
+    pub const MANDATE_FULL: u32 = 39;
+    /// Mandate: closed (or, for a sweep, still open).
+    pub const MANDATE_CLOSED: u32 = 40;
 }
 
 /// Vault id = sha256("enshrinc:vault:v1" ‖ pubkey ‖ guardian ‖ shape ‖ depth). Binding all
@@ -357,8 +405,8 @@ pub fn vault_id(pk: &[u8; 48], guardian: &[u8; 32], shape: u8, depth: u8) -> [u8
     sha256v(&[b"enshrinc:vault:v1", pk, guardian, &[shape, depth]])
 }
 
-/// Longest `params` of any action: session key + full rules.
-pub const MAX_PARAMS: usize = 32 + rules::MAX_LEN;
+/// Longest `params` of any action: a mandate (session key, payout, amount, share, full rules).
+pub const MAX_PARAMS: usize = 32 + 32 + 8 + 2 + rules::MAX_LEN;
 pub const MSG_HDR: usize = 32 + 32 + 1 + 8;
 
 /// Write the exact bytes a SHRINCS key signs for an action into `out`; returns its length.
