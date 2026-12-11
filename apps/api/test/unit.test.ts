@@ -239,7 +239,7 @@ test("settings validation: every admin-writable key", () => {
   no("alerts", { ...DEFAULTS.alerts, webhookUrl: "http://x.y/z" }, /https/);
   no("alerts", { ...DEFAULTS.alerts, telegramBotToken: "nope" }, /token/);
   ok("alerts", { ...DEFAULTS.alerts, telegramBotToken: "123456789:" + "A".repeat(35), telegramChatId: "-1001234567890" });
-  no("launch", { buybackPct: 101 }, /0\.\.100/);
+  no("launch", { buybackPct: 51 }, /0\.\.50/);
   no("nope" as any, {}, /unknown/);
   assert.equal(masked({ ...DEFAULTS, alerts: { ...DEFAULTS.alerts, telegramBotToken: "secret" } }).alerts.telegramBotToken, "********");
 });
