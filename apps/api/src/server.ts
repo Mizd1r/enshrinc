@@ -17,6 +17,7 @@ import * as A from "./actions.ts";
 import * as W from "./swap.ts";
 import * as L from "./launch.ts";
 import * as Lend from "./lend.ts";
+import * as St from "./stealth.ts";
 import { requireFeature } from "./admin.ts";
 import { tokenChart, CHART_RANGES, type ChartRange } from "./chart.ts";
 import { WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
@@ -257,7 +258,13 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
         ...errors,
       },
     },
-  }, async (req) => W.quote(c, await auth(req), req.body as any));
+  }, async (req) => {
+    const u = await auth(req);
+    const b = req.body as any;
+    // Stealth: a vault that switched it on trades from its rotating sub-wallets
+    if (await St.isOn(c, b.vault)) return St.quote(c, u, b);
+    return W.quote(c, u, b);
+  });
 
   // ---------------- $ENSHRINC ----------------
   app.post("/v1/token/buy", {
@@ -441,6 +448,17 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
   app.post("/v1/lend/mandates/:address/sweep", { onRequest: lendOn, schema: H("Owner: retry moving a closed mandate's positions to the wallet", { security: sec, params: mParam }) },
     async (req) => { await Lend.ownerOf(c, await auth(req), (req.params as any).address); return Lend.sweep(c, (req.params as any).address); });
 
+  // ---------------- Stealth (hidden update) ----------------
+  // Hidden from the OpenAPI spec; every route 404s unless switched on (or admin-only with a preview token).
+  const stealthOn = (req: FastifyRequest) => requireFeature(c, req, "stealth");
+  const SH = (summary: string, extra: Record<string, unknown> = {}) => ({ hide: true, tags: ["stealth"], security: sec, summary, response: { 200: any, ...errors }, ...extra });
+  app.get("/v1/stealth/:address", { onRequest: stealthOn, schema: SH("Stealth state of a vault: on/off, sub-wallets and their balances", { params: vaultParam }) },
+    async (req) => St.status(c, await auth(req), (req.params as any).address));
+  app.post("/v1/stealth/toggle", { onRequest: stealthOn, schema: SH("Switch Stealth on/off: a tx for the Privy wallet (guardian) to sign, then /v1/tx/{id}/submit", { body: strict({ vault: b58(), on: bool() }, ["vault", "on"]) }) },
+    async (req) => St.toggle(c, await auth(req), req.body as any));
+  app.post("/v1/stealth/gather", { onRequest: stealthOn, schema: SH("Move everything (or one token) from the sub-wallets back into the vault; relayer pays", { body: strict({ vault: b58(), mint: b58() }, ["vault"]) }) },
+    async (req) => St.gather(c, await auth(req), req.body as any));
+
   // ---------------- hooks ----------------
   app.post("/v1/hooks/helius", { schema: { tags: ["hooks"], summary: "Helius webhook: re-index touched vaults", hide: true } }, async (req, reply) => {
     const secret = c.env.heliusWebhookSecret;
@@ -450,7 +468,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
     const addrs = new Set<string>();
     for (const t of txs.slice(0, 100)) for (const a of t?.accountData ?? []) if (typeof a?.account === "string") addrs.add(a.account);
     if (addrs.size) {
-      const { rows } = await c.db.query("SELECT address FROM vaults WHERE address = ANY($1) UNION SELECT vault FROM token_accounts WHERE address = ANY($1)", [[...addrs]]);
+      const { rows } = await c.db.query("SELECT address FROM vaults WHERE address = ANY($1) UNION SELECT vault FROM token_accounts WHERE address = ANY($1) UNION SELECT vault FROM stealth_subs WHERE address = ANY($1)", [[...addrs]]);
       for (const r of rows) c.poke(r.address ?? r.vault);
     }
     return { ok: true };

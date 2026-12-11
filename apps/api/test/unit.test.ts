@@ -485,3 +485,129 @@ test("tokenMetadata reads name / symbol / uri from a Token-2022 mint's metadata 
   assert.deepEqual(tokenMetadata(mint), { name: "Coin", symbol: "CN", uri: "https://api.enshrinc.com/l/0123456789abcdef0123.json" });
   assert.equal(tokenMetadata(Buffer.alloc(82)), null);
 });
+
+// ---------------- Stealth ----------------
+import { STEALTH, VAULT, decodeStealth, isStealthOn } from "../../../packages/enshrinc-sdk/src/index.ts";
+import * as Stealth from "../src/stealth.ts";
+
+test("stealth: SDK builders match the program's account order and data (processor.rs stealth_*)", () => {
+  const P = new Enshrinc(new PublicKey(PID));
+  const vault = pk(), relayer = pk(), g = pk(), to = pk(), mint = pk();
+  const sub = P.stealthPda(vault, 3);
+  assert.ok(sub.equals(PublicKey.findProgramAddressSync([Buffer.from("stealth"), vault.toBytes(), Uint8Array.from([3])], new PublicKey(PID))[0]));
+  const set = P.stealthSet(g, vault, true);
+  assert.deepEqual([...set.data], [IX.STEALTH_SET, 1]);
+  assert.deepEqual(set.keys.map((k) => [k.pubkey.toBase58(), k.isSigner, k.isWritable]), [[g.toBase58(), true, false], [vault.toBase58(), false, true]]);
+  const f = P.stealthFund(relayer, vault, 3, 123n);
+  assert.deepEqual([...f.data], [IX.STEALTH_FUND, 3, ...u64(123n)]);
+  assert.deepEqual(f.keys.map((k) => k.pubkey.toBase58()), [relayer, P.configPda(), vault, sub, SystemProgram.programId].map((x) => x.toBase58()));
+  assert.ok(f.keys[0].isSigner && !f.keys[1].isWritable && f.keys[2].isWritable && f.keys[3].isWritable);
+  const cs = P.stealthCollectSol(relayer, vault, sub, true);
+  assert.deepEqual([...cs.data], [IX.STEALTH_COLLECT, 1]);
+  assert.equal(cs.keys.length, 4);
+  const ct = P.stealthCollectToken(relayer, vault, sub, mint);
+  assert.deepEqual(ct.keys.slice(4).map((k) => k.pubkey.toBase58()), [ata(sub, mint), mint, ata(vault, mint), new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")].map((x) => x.toBase58()));
+  const ws = P.stealthWithdrawSol(relayer, vault, sub, to, 5n);
+  assert.deepEqual([...ws.data], [IX.STEALTH_WITHDRAW, ...u64(5n)]);
+  assert.deepEqual(ws.keys.map((k) => k.pubkey.toBase58()), [vault, P.sigbufPda(vault, relayer), relayer, sub, to].map((x) => x.toBase58()));
+  const wt = P.stealthWithdrawSpl(relayer, vault, sub, mint, to, 5n);
+  assert.equal(wt.keys.length, 8);
+  // signed params: sub-wallet, recipient, amount (sol); sub-wallet, mint, destination, amount (spl)
+  assert.deepEqual([...Enshrinc.params.stealthWithdrawSol(sub, to, 5n)], [...sub.toBytes(), ...to.toBytes(), ...u64(5n)]);
+  assert.equal(Enshrinc.params.stealthWithdrawSpl(sub, mint, to, 5n).length, 104);
+  assert.deepEqual([ACTION.STEALTH_WITHDRAW_SOL, ACTION.STEALTH_WITHDRAW_SPL], [7, 8]);
+  // layouts
+  const d = new Uint8Array(STEALTH.LEN); d[0] = 8; d[STEALTH.INDEX] = 3; d.set(vault.toBytes(), STEALTH.VAULT);
+  assert.deepEqual(decodeStealth(d), { index: 3, vault });
+  const v = new Uint8Array(VAULT.LEN); v[0] = 2;
+  assert.equal(isStealthOn(v), false);
+  v[VAULT.STEALTH] = 1;
+  assert.equal(isStealthOn(v), true);
+});
+
+test("stealth: indexer: withdrawal from a sub-wallet is the vault's, a sub-wallet's swap is found via the sub-wallet, funding is internal", () => {
+  const vault = pk().toBase58(), sub = pk().toBase58(), relayer = pk().toBase58(), to = pk().toBase58();
+  const w = classify(ptx({
+    keys: [relayer, vault, sub, to, PID], pre: [1e9, 2e9, 1e9, 0, 1], post: [1e9, 2e9, 0.6e9, 0.4e9, 1],
+    ixs: [{ programId: new PublicKey(PID), accounts: [vault, pk().toBase58(), relayer, sub, to].map((x) => new PublicKey(x)), data: bs58.encode(cat(Uint8Array.from([IX.STEALTH_WITHDRAW]), u64(400_000_000n))) }],
+  }), vault, PID);
+  assert.deepEqual(w.map((e) => [e.kind, e.solAmount, e.counterparty]), [["withdraw", "400000000", to]]);
+  // the same tx from the sub-wallet's side: nothing (no duplicate)
+  assert.deepEqual(classify(ptx({ keys: [relayer, vault, sub, to, PID], pre: [1, 1, 1, 0, 1], post: [1, 1, 1, 0, 1],
+    ixs: [{ programId: new PublicKey(PID), accounts: [vault, pk().toBase58(), relayer, sub, to].map((x) => new PublicKey(x)), data: bs58.encode(cat(Uint8Array.from([IX.STEALTH_WITHDRAW]), u64(1n))) }] }), sub, PID), []);
+  // a swap from the sub-wallet (account 3 = the sub-wallet)
+  const sk = pk().toBase58(), stok = pk().toBase58(), mint = pk().toBase58(), treasury = pk().toBase58();
+  const acc = [sk, relayer, pk().toBase58(), sub, pk().toBase58(), pk().toBase58(), WSOL_MINT.toBase58(), stok, mint, treasury];
+  const keys = [relayer, sk, sub, stok, treasury, PID];
+  const swapIx = { programId: new PublicKey(PID), accounts: acc.map((x) => new PublicKey(x)), data: bs58.encode(Uint8Array.from([IX.SESSION_SWAP, 0, 1, 100, 0])) };
+  const ok = classify(ptx({ keys, pre: [1e9, 0, 1e9, 2e6, 0, 1], post: [1e9 - 10_000, 0, 1e9 - 101_000_000, 2e6, 1_000_000, 1], ixs: [swapIx], preTok: [], postTok: [tb(3, mint, sub, "777")] }), sub, PID);
+  assert.deepEqual(ok.map((e) => [e.kind, e.side, e.solAmount, e.amount, e.sessionKey]), [["swap", "buy", "100000000", "777", sk]]);
+  // funding a sub-wallet: no deposit, no event
+  const fundIx = { programId: new PublicKey(PID), accounts: [relayer, pk().toBase58(), vault, sub, SystemProgram.programId.toBase58()].map((x) => new PublicKey(x)), data: bs58.encode(cat(Uint8Array.from([IX.STEALTH_FUND, 0]), u64(1e9))) };
+  const fk = [relayer, vault, sub, PID];
+  assert.deepEqual(classify(ptx({ keys: fk, pre: [1e9, 3e9, 0, 1], post: [1e9, 2e9, 1e9, 1], ixs: [fundIx] }), vault, PID), []);
+  assert.deepEqual(classify(ptx({ keys: fk, pre: [1e9, 3e9, 0, 1], post: [1e9, 2e9, 1e9, 1], ixs: [fundIx] }), sub, PID), []);
+});
+
+/** Fake chain + DB for the sub-wallet picker: `subs` = [lamports above rent, {mint: amount}] per index. */
+function stealthCtx(vaultFree: number, subs: [number, Record<string, number>][]) {
+  const RENT = 1_000_000, VRENT = 2_000_000;
+  const P = new Enshrinc(new PublicKey(PID));
+  const vault = pk();
+  const addrs = subs.map((_, i) => P.stealthPda(vault, i).toBase58());
+  const funded: { idx: number; amount: bigint }[] = [];
+  const rows = () => addrs.map((address, idx) => ({ address, idx, last_trade_at: null }));
+  const c: any = {
+    chain: {
+      program: P, relayer: Keypair.generate(),
+      conn: {
+        getMinimumBalanceForRentExemption: async (len: number) => (len === STEALTH.LEN ? RENT : VRENT),
+        getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => ({ lamports: RENT + subs[addrs.indexOf(k.toBase58())][0] })),
+        getAccountInfo: async () => ({ lamports: VRENT + vaultFree, data: new Uint8Array(VAULT.LEN) }),
+        getParsedTokenAccountsByOwner: async (o: PublicKey, f: { programId: PublicKey }) => {
+          const i = addrs.indexOf(o.toBase58());
+          if (f.programId.toBase58() !== "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA") return { value: [] };
+          return { value: Object.entries(subs[i][1]).map(([mint, amount]) => ({ pubkey: pk(), account: { data: { parsed: { info: { mint, tokenAmount: { amount: String(amount), decimals: 6 } } } } } })) };
+        },
+      },
+    },
+    db: { query: async (sql: string) => (/FROM stealth_subs/.test(sql) ? { rows: rows() } : { rows: [], rowCount: 1 }) },
+    relay: { sendOwn: async (ixs: any[]) => { const d = ixs[0].data; funded.push({ idx: d[1], amount: Buffer.from(d).readBigUInt64LE(2) }); return "sig"; } },
+    settings: { get: async () => ({ relayer: { priorityMicroLamports: 1, dailyBudgetLamports: 1e9 } }) },
+    watch: () => {}, poke: () => {},
+  };
+  return { c, vault: vault.toBase58(), addrs, funded };
+}
+
+test("stealth: buys go from a sub-wallet that can pay, funded on demand; sells from where the tokens are", async () => {
+  const m = pk().toBase58();
+  // two sub-wallets can pay 1 SOL: one of them, never the vault
+  let x = stealthCtx(5e9, [[0.5e9, {}], [2e9, {}], [3e9, {}]]);
+  const got = await Stealth.pick(x.c, x.vault, "buy", m, 1_000_000_000n, 1);
+  assert.ok([x.addrs[1], x.addrs[2]].includes(got!));
+  assert.equal(x.funded.length, 0);
+  // nobody can pay: a fresh slot is funded with the amount plus a random extra, from the vault
+  x = stealthCtx(5e9, [[0.1e9, {}]]);
+  const sub = await Stealth.pick(x.c, x.vault, "buy", m, 1_000_000_000n, 1);
+  assert.equal(x.funded.length, 1);
+  assert.notEqual(x.funded[0].idx, 0, "an unused slot");
+  assert.ok(x.funded[0].amount >= 1_000_000_000n && x.funded[0].amount <= 1_000_000_000n + 4_000_000_000n * 3n / 10n);
+  assert.equal(sub, new Enshrinc(new PublicKey(PID)).stealthPda(new PublicKey(x.vault), x.funded[0].idx).toBase58());
+  // SOL spread so no one address holds it: a clear error, nothing moved
+  x = stealthCtx(0.2e9, [[0.5e9, {}], [0.5e9, {}]]);
+  await assert.rejects(Stealth.pick(x.c, x.vault, "buy", m, 1_000_000_000n, 1), /spread over several Stealth addresses/);
+  await assert.rejects(Stealth.pick(x.c, x.vault, "buy", m, 5_000_000_000n, 1), /Not enough SOL/);
+  assert.equal(x.funded.length, 0);
+  // sells: the sub-wallet holding enough; tokens bought before Stealth sell from the vault (null)
+  x = stealthCtx(1e9, [[1e6, { [m]: 50 }], [1e6, { [m]: 500 }]]);
+  assert.equal(await Stealth.pick(x.c, x.vault, "sell", m, 400n, 1), x.addrs[1]);
+  assert.equal(await Stealth.pick(x.c, x.vault, "sell", pk().toBase58(), 400n, 1), null);
+  await assert.rejects(Stealth.pick(x.c, x.vault, "sell", m, 520n, 1), /spread over several Stealth addresses/);
+});
+
+test("stealth: hidden update is off by default", () => {
+  assert.equal(DEFAULTS.features.stealth, "off");
+  assert.equal(featureVisible("off", true), false);
+  assert.equal(featureVisible("admin", false), false);
+  assert.equal(featureVisible("admin", true), true);
+});

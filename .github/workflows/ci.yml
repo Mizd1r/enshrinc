@@ -126,6 +126,8 @@ jobs:
           fi
       - name: Mollusk tests (CU table, attacks, session swaps)
         run: cargo test --release -p wallet-tests --test program -- --nocapture --test-threads=1
+      - name: Mollusk tests (Launch, Lend your bag, Stealth)
+        run: for t in launch lend stealth; do cargo test --release -p wallet-tests --test $t -- --test-threads=1 || exit 1; done
       - uses: actions/upload-artifact@v4
         with:
           name: enshrinc-so

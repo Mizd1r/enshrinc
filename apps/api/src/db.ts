@@ -133,6 +133,10 @@ const MIGRATIONS: string[] = [
    CREATE INDEX mandates_owner ON mandates(owner_user_id);
    CREATE INDEX mandates_trader ON mandates(trader_user_id);
    CREATE TABLE mandate_snapshots (mandate TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now(), equity NUMERIC NOT NULL, paid NUMERIC NOT NULL, PRIMARY KEY (mandate, at));`,
+  // 5: Stealth: sub-wallets (PDA ["stealth", vault, idx]) we created and follow; vaults with Stealth on
+  `CREATE TABLE stealth_subs (address TEXT PRIMARY KEY, vault TEXT NOT NULL REFERENCES vaults(address), idx SMALLINT NOT NULL,
+     last_trade_at TIMESTAMPTZ, index_cursor TEXT, UNIQUE (vault, idx));
+   ALTER TABLE vaults ADD COLUMN stealth BOOLEAN NOT NULL DEFAULT false, ADD COLUMN stealth_next_at TIMESTAMPTZ;`,
 ];
 
 export async function connectDb(url: string): Promise<Db> {

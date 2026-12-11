@@ -14,6 +14,10 @@ export interface Me {
   vaults: VaultRef[];
   tier: { tier: Tier; beta: boolean; priceUsd: number | null; holdings: { amount: string; decimals: number; usd: number } | null; next: { tier: Tier; usdMissing: number } | null };
 }
+export interface StealthStatus {
+  vault: string; on: boolean; allowed: boolean; tier: string; vaultFreeLamports: string; nextMoveAt: string | null;
+  subWallets: { address: string; index: number; lamports: string; tokens: number; lastTradeAt: string | null }[];
+}
 export interface VaultInfo { address: string; nonce: string; nextLeaf: string; statefulLeft: number; depth: number; shape: number; pubkey: string; guardian: string; lamports: string; spendableLamports: string; rentReserveLamports: string }
 export interface TokenBalance { mint: string; amount: string; decimals: number; uiAmount: number; tokenProgram: string; accounts: string[]; symbol: string | null; name: string | null; icon: string | null; priceUsd: number | null; usd: number | null }
 export interface Balances { vault: VaultInfo; totalUsd: number; sol: { lamports: string; priceUsd: number | null; usd: number | null }; tokens: TokenBalance[] }
@@ -131,6 +135,11 @@ export const api = {
   myLaunches: (vault: string) => call<{ claimableLamports: string; items: MyLaunch[] }>("GET", `/v1/vaults/${vault}/launches`),
   publicLaunch: (mint: string) => call<PublicLaunch>("GET", `/v1/launch/${mint}`, undefined, { auth: false }),
   tokenSend: (signedTx: string) => call<{ signature: string }>("POST", "/v1/token/send", { signedTx }),
+  stealth: {
+    status: (vault: string) => call<StealthStatus>("GET", `/v1/stealth/${vault}`),
+    toggle: (vault: string, on: boolean) => call<{ tx: TxToSign }>("POST", "/v1/stealth/toggle", { vault, on }),
+    gather: (vault: string) => call<{ signatures: string[] }>("POST", "/v1/stealth/gather", { vault }),
+  },
   lend: {
     traders: (sort?: string) => call<{ items: TraderRow[] }>("GET", `/v1/lend/traders${q({ sort })}`, undefined, { auth: false }),
     trader: (handle: string) => call<{ trader: TraderRow; mandates: PublicMandate[] }>("GET", `/v1/lend/traders/${encodeURIComponent(handle)}`, undefined, { auth: false }),

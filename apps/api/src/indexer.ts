@@ -28,6 +28,8 @@ const TAG_KIND: Record<number, Ev["kind"]> = {
   [IX.UPDATE_SESSION]: "session_update", [IX.REVOKE_SESSION]: "session_revoke", [IX.REVOKE_SESSION_GUARDIAN]: "session_revoke", [IX.SESSION_SWAP]: "swap",
   // Lend your bag: SOL into a mandate and back, positions swept back
   [IX.MANDATE_CREATE]: "mandate_create", [IX.MANDATE_CLOSE]: "mandate_close", [IX.MANDATE_SWEEP]: "mandate_sweep",
+  // Stealth: a SHRINCS withdrawal straight from a sub-wallet (moves between the vault and its sub-wallets are internal)
+  [IX.STEALTH_WITHDRAW]: "withdraw",
 };
 
 /** Pure: events for `vault` in one parsed transaction. */
@@ -64,6 +66,10 @@ export function classify(tx: ParsedTransactionWithMeta, vault: string, programId
     if (d[0] === IX.CREATE_SESSION) Object.assign(e, { sessionKey: new PublicKey(d.slice(1, 33)).toBase58(), counterparty: acc[3] });
     if (d[0] === IX.UPDATE_SESSION || d[0] === IX.REVOKE_SESSION) e.counterparty = acc[3]; // session PDA; key resolved by the caller
     if (d[0] === IX.REVOKE_SESSION_GUARDIAN) e.counterparty = acc[2];
+    if (d[0] === IX.STEALTH_WITHDRAW) {
+      if (acc.length === 5) Object.assign(e, { mint: null, solAmount: rdU64(d, 1).toString(), counterparty: acc[4] });
+      else Object.assign(e, { mint: acc[5], amount: rdU64(d, 1).toString(), counterparty: tokDelta(keys.indexOf(acc[6])).owner ?? acc[6] });
+    }
     if (d[0] === IX.MANDATE_CREATE) Object.assign(e, { mint: null, solAmount: (-bal(vault)).toString(), counterparty: acc[3], sessionKey: new PublicKey(d.slice(1, 33)).toBase58() });
     if (d[0] === IX.MANDATE_CLOSE) Object.assign(e, { mint: null, solAmount: bal(vault).toString(), counterparty: acc[2] });
     if (d[0] === IX.MANDATE_SWEEP) {
@@ -158,6 +164,9 @@ export class Indexer {
     await this.indexAddress(vault, vault, "vault");
     const { rows } = await c.db.query("SELECT address FROM token_accounts WHERE vault = $1", [vault]);
     for (const r of rows) await this.indexAddress(vault, r.address, "token");
+    // Stealth sub-wallets: their trades are the vault's (one history)
+    const subs = await c.db.query("SELECT address FROM stealth_subs WHERE vault = $1", [vault]);
+    for (const r of subs.rows) await this.indexAddress(vault, r.address, "stealth");
     await c.db.query("UPDATE vaults SET indexed_at = now() WHERE address = $1", [vault]);
   }
 
@@ -175,9 +184,9 @@ export class Indexer {
     }
   }
 
-  private async indexAddress(vault: string, address: string, which: "vault" | "token") {
+  private async indexAddress(vault: string, address: string, which: "vault" | "token" | "stealth") {
     const c = this.c;
-    const table = which === "vault" ? "vaults" : "token_accounts";
+    const table = which === "vault" ? "vaults" : which === "token" ? "token_accounts" : "stealth_subs";
     const { rows } = await c.db.query(`SELECT index_cursor FROM ${table} WHERE address = $1`, [address]);
     const until = rows[0]?.index_cursor ?? undefined;
     const { sigs, complete } = await newSignatures(c.chain.conn, new PublicKey(address), until);
@@ -191,7 +200,8 @@ export class Indexer {
       if (n > 0 && n % 50 === 0) await c.db.query(`UPDATE ${table} SET index_cursor = $2 WHERE address = $1`, [address, ordered[n - 1].signature]);
       const tx = await c.chain.conn.getParsedTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
       if (!tx) continue;
-      for (const e of classify(tx, vault, pid)) {
+      // a sub-wallet's own events (its swaps, deposits sent to it) are stored under its vault
+      for (const e of classify(tx, which === "stealth" ? address : vault, pid)) {
         if ((e.kind === "session_update" || e.kind === "session_revoke") && e.counterparty) {
           const k = await c.db.query("SELECT session_key FROM events WHERE vault = $1 AND kind = 'session_create' AND counterparty = $2 LIMIT 1", [vault, e.counterparty]);
           e.sessionKey = k.rows[0]?.session_key ?? null;

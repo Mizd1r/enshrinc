@@ -29,9 +29,11 @@ export const IX = {
   REVOKE_SESSION_GUARDIAN: 11, SESSION_SWAP: 12,
   LAUNCH_CREATE: 13, LAUNCH_TIGHTEN: 14, LAUNCH_CLAIM: 15, LAUNCH_ADMIN: 16, BUYBACK_BURN: 17,
   MANDATE_CREATE: 18, MANDATE_SETTLE: 19, MANDATE_CLOSE: 20, MANDATE_SWEEP: 21,
+  STEALTH_SET: 22, STEALTH_FUND: 23, STEALTH_COLLECT: 24, STEALTH_WITHDRAW: 25,
 } as const;
 export const CFG_FIELD = { ADMIN: 0, TREASURY: 1, RELAYER: 2, PAUSED: 3 } as const;
-export const ACTION = { WITHDRAW_SOL: 1, WITHDRAW_SPL: 2, CREATE_SESSION: 3, UPDATE_SESSION: 4, REVOKE_SESSION: 5, CREATE_MANDATE: 6 } as const;
+export const ACTION = { WITHDRAW_SOL: 1, WITHDRAW_SPL: 2, CREATE_SESSION: 3, UPDATE_SESSION: 4, REVOKE_SESSION: 5, CREATE_MANDATE: 6,
+  STEALTH_WITHDRAW_SOL: 7, STEALTH_WITHDRAW_SPL: 8 } as const;
 export const SIDE = { BUY: 0, SELL: 1 } as const;
 export const MODE = { ALLOWLIST: 0, ANY: 1 } as const;
 export const SHAPE_BALANCED = 1;
@@ -54,6 +56,7 @@ export const ERRORS: Record<number, string> = {
   36: "Launch rules can only be tightened", 37: "Launch: the coin's creator is not this wallet",
   38: "Mandate has open positions: the trader's share is paid only from realized profit",
   39: "Mandate holds the maximum number of open positions", 40: "Mandate is closed",
+  41: "Stealth is off for this wallet",
 };
 
 /** Direct routes: worst-case venue fee the program allows for (state.rs VENUE_FEE_CAP_BPS). */
@@ -77,7 +80,8 @@ export function venueIdealOut(side: number, solRes: bigint, tokRes: bigint, amou
 
 const enc = new TextEncoder();
 const SEED = { CONFIG: enc.encode("config"), VAULT: enc.encode("vault"), SIGBUF: enc.encode("sigbuf"), SESSION: enc.encode("session"), WSOL: enc.encode("wsol"),
-  LAUNCH: enc.encode("launch"), LAUNCH_CFG: enc.encode("launch_cfg"), BUYBACK: enc.encode("buyback"), BUYBACK_WSOL: enc.encode("buyback_wsol"), MANDATE: enc.encode("mandate") };
+  LAUNCH: enc.encode("launch"), LAUNCH_CFG: enc.encode("launch_cfg"), BUYBACK: enc.encode("buyback"), BUYBACK_WSOL: enc.encode("buyback_wsol"), MANDATE: enc.encode("mandate"),
+  STEALTH: enc.encode("stealth") };
 
 // ---------- bytes ----------
 export const u16 = (n: number) => { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, n, true); return b; };
@@ -92,7 +96,9 @@ export const sha = (...p: Uint8Array[]) => sha256(cat(...p));
 
 // ---------- layouts (offsets from state.rs) ----------
 export const CONFIG = { LEN: 128, PAUSED: 2, ADMIN: 8, TREASURY: 40, RELAYER: 72 };
-export const VAULT = { LEN: 144, SCHEME: 2, SF_SHAPE: 3, SF_DEPTH: 4, NONCE: 8, NEXT_LEAF: 16, ID: 24, PUBKEY: 56, GUARDIAN: 104, LAUNCHES: 136, BUYBACK_CAP: 138 };
+export const VAULT = { LEN: 144, SCHEME: 2, SF_SHAPE: 3, SF_DEPTH: 4, NONCE: 8, NEXT_LEAF: 16, ID: 24, PUBKEY: 56, GUARDIAN: 104, LAUNCHES: 136, BUYBACK_CAP: 138, STEALTH: 140 };
+/** Stealth sub-wallet ["stealth", vault, index] (state.rs `stealth`). */
+export const STEALTH = { LEN: 40, INDEX: 2, VAULT: 8 };
 /** Enshrinc Launch accounts (state.rs `launch`, `launch_cfg`). */
 export const LAUNCH = { LEN: 104, NO_WITHDRAW: 2, SELL_BPS: 4, VAULT: 8, MINT: 40, CREATED_AT: 72, DAY: 80, OUT_TODAY: 88, OUT_TOTAL: 96 };
 export const LAUNCH_CFG = { LEN: 48, BUYBACK_BUMP: 2, BPS: 4, MINT: 8 };
@@ -103,7 +109,7 @@ export const SIGBUF = { HDR: 112 };
 export const RULES = { MINTS: 29, MAX_LEN: 29 + 32 * MAX_MINTS };
 const S_RULES = 2;
 export const SESSION = { RULES: S_RULES, VAULT: S_RULES + RULES.MAX_LEN, get KEY() { return this.VAULT + 32; }, get RENT_PAYER() { return this.KEY + 32; }, get DAY() { return this.RENT_PAYER + 32; }, get SPENT_TODAY() { return this.DAY + 8; }, get VOLUME() { return this.SPENT_TODAY + 8; }, get TRADES() { return this.VOLUME + 8; }, get LEN() { return this.TRADES + 8; } };
-export const DISC = { CONFIG: 1, VAULT: 2, SIGBUF: 3, SESSION: 4, LAUNCH: 5, LAUNCH_CFG: 6, MANDATE: 7 };
+export const DISC = { CONFIG: 1, VAULT: 2, SIGBUF: 3, SESSION: 4, LAUNCH: 5, LAUNCH_CFG: 6, MANDATE: 7, STEALTH: 8 };
 /** Lend your bag: mandate layout (state.rs `mandate`): the session layout, then the terms and state. */
 export const MAX_SHARE_BPS = 5000;
 export const MAX_POSITIONS = 8;
@@ -155,6 +161,7 @@ export class Enshrinc {
   launchCfgPda() { return PublicKey.findProgramAddressSync([SEED.LAUNCH_CFG], this.programId)[0]; }
   buybackPda() { return PublicKey.findProgramAddressSync([SEED.BUYBACK], this.programId)[0]; }
   buybackWsolPda() { return PublicKey.findProgramAddressSync([SEED.BUYBACK_WSOL], this.programId); }
+  stealthPda(vault: PublicKey, index: number) { return PublicKey.findProgramAddressSync([SEED.STEALTH, vault.toBytes(), Uint8Array.from([index])], this.programId)[0]; }
   mandatePda(vault: PublicKey, traderKey: PublicKey) { return PublicKey.findProgramAddressSync([SEED.MANDATE, vault.toBytes(), traderKey.toBytes()], this.programId)[0]; }
 
   /** The exact bytes a SHRINCS key signs: program_id ‖ vault ‖ action ‖ nonce ‖ params. */
@@ -169,6 +176,8 @@ export class Enshrinc {
     revokeSession: (key: PublicKey) => key.toBytes(),
     createMandate: (key: PublicKey, payout: PublicKey, amount: bigint, shareBps: number, r: Rules) =>
       cat(key.toBytes(), payout.toBytes(), u64(amount), u16(shareBps), encodeRules(r)),
+    stealthWithdrawSol: (sub: PublicKey, to: PublicKey, amount: bigint) => cat(sub.toBytes(), to.toBytes(), u64(amount)),
+    stealthWithdrawSpl: (sub: PublicKey, mint: PublicKey, dest: PublicKey, amount: bigint) => cat(sub.toBytes(), mint.toBytes(), dest.toBytes(), u64(amount)),
   };
 
   private ix(keys: AccountMeta[], data: Uint8Array) { return new TransactionInstruction({ programId: this.programId, keys, data: Buffer.from(data) }); }
@@ -250,6 +259,8 @@ export class Enshrinc {
     launched?: boolean;
     /** Lend your bag: `vault` is a mandate (the trader's trading account), which is also its own session. */
     mandate?: boolean;
+    /** Stealth: `vault` is a sub-wallet of this vault, which owns the session key. */
+    sessionVault?: PublicKey;
   }) {
     const M = Enshrinc.m;
     const [wsol, wsolBump] = this.wsolPda(a.vault);
@@ -257,9 +268,9 @@ export class Enshrinc {
     if (!router) throw new Error("bad route");
     const keys = [
       M(a.sessionKey, true, false), M(a.relayer, true, true), M(this.configPda(), false, false), M(a.vault, false, true),
-      M(a.mandate ? a.vault : this.sessionPda(a.vault, a.sessionKey), false, true), M(wsol, false, true), M(WSOL_MINT, false, false), M(a.vaultToken, false, true),
+      M(a.mandate ? a.vault : this.sessionPda(a.sessionVault ?? a.vault, a.sessionKey), false, true), M(wsol, false, true), M(WSOL_MINT, false, false), M(a.vaultToken, false, true),
       M(a.mint, false, false), M(a.treasury, false, true), M(TOKEN_PROGRAM, false, false), M(SystemProgram.programId, false, false), M(router, false, false),
-      ...(a.launched && !a.mandate ? [M(this.launchPda(a.mint), false, true)] : []),
+      ...(a.launched && !a.mandate && !a.sessionVault ? [M(this.launchPda(a.mint), false, true)] : []),
       // the vault signs inside our CPI, never at the top level
       ...a.routeKeys.map((k) => ({ ...k, isSigner: k.pubkey.equals(a.vault) ? false : k.isSigner })),
     ];
@@ -341,6 +352,45 @@ export class Enshrinc {
     return this.ix([M(mandate, false, true), M(vault, false, true), M(ata(mandate, mint, tokenProgram), false, true), M(mint, false, false),
       M(ata(vault, mint, tokenProgram), false, true), M(tokenProgram, false, false)], Uint8Array.from([IX.MANDATE_SWEEP]));
   }
+  // ---------- Stealth ----------
+  /** Guardian switches Stealth on/off for the vault. */
+  stealthSet(guardian: PublicKey, vault: PublicKey, on: boolean) {
+    const M = Enshrinc.m;
+    return this.ix([M(guardian, true, false), M(vault, false, true)], Uint8Array.from([IX.STEALTH_SET, on ? 1 : 0]));
+  }
+  /** Relayer moves `amount` of the vault's SOL into sub-wallet `index` (created on first use). */
+  stealthFund(relayer: PublicKey, vault: PublicKey, index: number, amount: bigint) {
+    const M = Enshrinc.m;
+    return this.ix([M(relayer, true, true), M(this.configPda(), false, false), M(vault, false, true), M(this.stealthPda(vault, index), false, true),
+      M(SystemProgram.programId, false, false)], cat(Uint8Array.from([IX.STEALTH_FUND, index]), u64(amount)));
+  }
+  /** Gather a sub-wallet's SOL (`close`: and its rent, closing it) back into the vault. Guardian or relayer. */
+  stealthCollectSol(signer: PublicKey, vault: PublicKey, sub: PublicKey, close = false) {
+    const M = Enshrinc.m;
+    return this.ix([M(signer, true, false), M(this.configPda(), false, false), M(vault, false, true), M(sub, false, true)],
+      Uint8Array.from([IX.STEALTH_COLLECT, close ? 1 : 0]));
+  }
+  /** Gather all of one token from a sub-wallet into the vault's token account (must exist); closes the sub's account. */
+  stealthCollectToken(signer: PublicKey, vault: PublicKey, sub: PublicKey, mint: PublicKey, tokenProgram = TOKEN_PROGRAM) {
+    const M = Enshrinc.m;
+    return this.ix([M(signer, true, false), M(this.configPda(), false, false), M(vault, false, true), M(sub, false, true),
+      M(ata(sub, mint, tokenProgram), false, true), M(mint, false, false), M(ata(vault, mint, tokenProgram), false, true), M(tokenProgram, false, false)],
+      Uint8Array.from([IX.STEALTH_COLLECT, 0]));
+  }
+  /** SHRINCS withdrawal of SOL straight from a sub-wallet (action STEALTH_WITHDRAW_SOL). */
+  stealthWithdrawSol(authority: PublicKey, vault: PublicKey, sub: PublicKey, to: PublicKey, amount: bigint) {
+    const M = Enshrinc.m;
+    return this.ix([M(vault, false, true), M(this.sigbufPda(vault, authority), false, true), M(authority, false, true), M(sub, false, true), M(to, false, true)],
+      cat(Uint8Array.from([IX.STEALTH_WITHDRAW]), u64(amount)));
+  }
+  /** SHRINCS withdrawal of a token straight from a sub-wallet (action STEALTH_WITHDRAW_SPL). */
+  stealthWithdrawSpl(authority: PublicKey, vault: PublicKey, sub: PublicKey, mint: PublicKey, dest: PublicKey, amount: bigint, tokenProgram = TOKEN_PROGRAM) {
+    const M = Enshrinc.m;
+    return this.ix([M(vault, false, true), M(this.sigbufPda(vault, authority), false, true), M(authority, false, true), M(sub, false, true),
+      M(ata(sub, mint, tokenProgram), false, true), M(mint, false, false), M(dest, false, true), M(tokenProgram, false, false)],
+      cat(Uint8Array.from([IX.STEALTH_WITHDRAW]), u64(amount)));
+  }
+
 }
 
 // ---------- decoders ----------
@@ -361,6 +411,12 @@ export function decodeSession(d: Uint8Array): SessionState {
   const S = SESSION;
   return { rules: decodeRules(d.slice(S.RULES, S.RULES + RULES.MAX_LEN)), vault: new PublicKey(d.slice(S.VAULT, S.VAULT + 32)), key: new PublicKey(d.slice(S.KEY, S.KEY + 32)),
     rentPayer: new PublicKey(d.slice(S.RENT_PAYER, S.RENT_PAYER + 32)), day: rdU64(d, S.DAY), spentToday: rdU64(d, S.SPENT_TODAY), volume: rdU64(d, S.VOLUME), trades: rdU64(d, S.TRADES) };
+}
+export const isStealthOn = (d: Uint8Array) => d.length >= VAULT.LEN && d[0] === DISC.VAULT && d[VAULT.STEALTH] === 1;
+export interface StealthState { index: number; vault: PublicKey }
+export function decodeStealth(d: Uint8Array): StealthState {
+  if (d.length !== STEALTH.LEN || d[0] !== DISC.STEALTH) throw new Error("not a sub-wallet");
+  return { index: d[STEALTH.INDEX], vault: new PublicKey(d.slice(STEALTH.VAULT, STEALTH.VAULT + 32)) };
 }
 export const isLaunchVault = (d: Uint8Array) => d.length >= VAULT.LEN && d[VAULT.LAUNCHES] !== 0;
 export interface LaunchState { noWithdraw: boolean; sellBps: number; vault: PublicKey; mint: PublicKey; createdAt: number; day: bigint; outToday: bigint; outTotal: bigint }

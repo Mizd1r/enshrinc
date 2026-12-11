@@ -167,6 +167,10 @@ pub fn process(program_id: &Address, accounts: &mut [AccountView], d: &[u8]) -> 
         ix::MANDATE_SETTLE => mandate_settle(program_id, a),
         ix::MANDATE_CLOSE => mandate_close(program_id, a),
         ix::MANDATE_SWEEP => mandate_sweep(program_id, a),
+        ix::STEALTH_SET => stealth_set(program_id, a, rest),
+        ix::STEALTH_FUND => stealth_fund(program_id, a, rest),
+        ix::STEALTH_COLLECT => stealth_collect(program_id, a, rest),
+        ix::STEALTH_WITHDRAW => stealth_withdraw(program_id, a, rest),
         _ => Err(e(err::BAD_INSTRUCTION)),
     }
 }
@@ -247,10 +251,15 @@ fn create_vault(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     Ok(())
 }
 
-/// Sign CPIs as the vault PDA, or as a mandate PDA (its trading account).
+/// Sign CPIs as the vault PDA, or as a mandate / Stealth sub-wallet PDA (trading accounts).
 fn with_vault_signer<R>(vault: &AccountView, f: impl FnOnce(&[Signer]) -> R) -> R {
     let v = data(vault);
     let b = [v[vault::BUMP]];
+    if v[0] == DISC_STEALTH {
+        let (vk, i) = (*rd_32(v, stealth::VAULT), [v[stealth::INDEX]]);
+        let seeds = [Seed::from(SEED_STEALTH), Seed::from(&vk), Seed::from(&i), Seed::from(&b)];
+        return f(&[Signer::from(&seeds)]);
+    }
     if v[0] == DISC_MANDATE {
         let (vk, sk) = (*rd_32(v, session::VAULT), *rd_32(v, session::KEY));
         let seeds = [Seed::from(SEED_MANDATE), Seed::from(&vk), Seed::from(&sk), Seed::from(&b)];
@@ -467,9 +476,24 @@ fn load_session<'a>(pid: &Address, vault: &AccountView, sess: &'a AccountView) -
         return Ok(s);
     }
     owned(sess, pid, DISC_SESSION, session::LEN)?;
+    // A Stealth sub-wallet trades under the session keys (and limits) of its vault.
+    let owner = match stealth_vault(pid, vault) {
+        Some(v) => v,
+        None => *key(vault),
+    };
     let s = data_mut(sess);
-    req!(rd_32(s, session::VAULT) == key(vault), err::BAD_ACCOUNT);
+    req!(*rd_32(s, session::VAULT) == owner, err::BAD_ACCOUNT);
     Ok(s)
+}
+
+/// The vault of a Stealth sub-wallet (None for anything else).
+fn stealth_vault(pid: &Address, a: &AccountView) -> Option<[u8; 32]> {
+    let d = data(a);
+    if a.owned_by(pid) && d.len() == stealth::LEN && d[0] == DISC_STEALTH {
+        Some(*rd_32(d, stealth::VAULT))
+    } else {
+        None
+    }
 }
 
 /// [vault (w), sigbuf (w), authority (w), session (w)] data: rules
@@ -667,6 +691,8 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     let is_mandate = data(vault).first() == Some(&DISC_MANDATE);
     if is_mandate {
         owned(vault, pid, DISC_MANDATE, mandate::LEN)?;
+    } else if data(vault).first() == Some(&DISC_STEALTH) {
+        owned(vault, pid, DISC_STEALTH, stealth::LEN)?;
     } else {
         owned(vault, pid, DISC_VAULT, vault::LEN)?;
     }
@@ -1277,4 +1303,148 @@ fn mandate_sweep(pid: &Address, a: &[AccountView]) -> ProgramResult {
         close(md, vault)?;
     }
     Ok(())
+}
+
+// ---------- Stealth ----------
+//
+// Sub-wallets ["stealth", vault, i] are trading accounts of the vault. The relayer spreads the
+// vault's SOL over them (only while the owner has Stealth on) and gathers it back; session
+// keys of the vault trade from them under the vault's rules. Nothing leaves a sub-wallet
+// except back to its vault or by a SHRINCS signature of the vault's key; pause never blocks
+// gathering or withdrawing.
+
+/// Guardian switches Stealth on/off. [guardian (s), vault (w)] data: on u8
+fn stealth_set(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [g, vault] = accs::<2>(a)?;
+    signer(g)?;
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    req!(d.len() == 1 && d[0] <= 1, err::BAD_INSTRUCTION);
+    let v = data_mut(vault);
+    req!(rd_32(v, vault::GUARDIAN) == key(g), err::UNAUTHORIZED);
+    v[vault::STEALTH] = d[0];
+    Ok(())
+}
+
+/// The vault's sub-wallet `sub` (checked against its PDA when it doesn't exist yet).
+fn load_sub(pid: &Address, vault: &AccountView, sub: &AccountView) -> ProgramResult {
+    owned(sub, pid, DISC_STEALTH, stealth::LEN)?;
+    req!(rd_32(data(sub), stealth::VAULT) == key(vault), err::BAD_ACCOUNT);
+    Ok(())
+}
+
+/// Relayer moves `amount` of the vault's SOL into its sub-wallet `index` (created on first
+/// use, rent from the vault). Only with Stealth on, not while paused.
+/// [relayer (s), config, vault (w), sub (w), system] data: index u8, amount u64
+fn stealth_fund(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [relayer, cfg, vault, sub, _sys] = accs::<5>(a)?;
+    signer(relayer)?;
+    not_paused(pid, cfg)?;
+    req!(rd_32(data(cfg), config::RELAYER) == key(relayer), err::UNAUTHORIZED);
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    req!(data(vault)[vault::STEALTH] == 1, err::STEALTH_OFF);
+    req!(d.len() == 9, err::BAD_INSTRUCTION);
+    let (index, amount) = (d[0], rd_u64(d, 1));
+    let vrent = rent_min(vault::LEN)?;
+    if sub.owned_by(pid) {
+        load_sub(pid, vault, sub)?;
+        mv(vault, sub, amount)?;
+    } else {
+        let vk = *key(vault);
+        let ib = [index];
+        let (addr, bump) = pda(&[SEED_STEALTH, &vk, &ib], pid)?;
+        req!(addr == *sub.address(), err::BAD_PDA);
+        req!(sub.data_len() == 0 && sub.owned_by(&Address::new_from_array(SYSTEM_PROGRAM)), err::BAD_ACCOUNT);
+        let b = [bump];
+        let seeds = [Seed::from(SEED_STEALTH), Seed::from(&vk), Seed::from(&ib), Seed::from(&b)];
+        // Same dance as mandate_create: direct move into the still-system-owned PDA, a
+        // 0-lamport system transfer so the next CPI sees both sides balanced, then allocate + assign.
+        let srent = rent_min(stealth::LEN)?;
+        let top = srent.saturating_sub(sub.lamports());
+        mv(vault, sub, amount.checked_add(top).ok_or(e(err::MATH))?)?;
+        sys_transfer(sub, vault, 0, &[Signer::from(&seeds)])?;
+        sys_space_owner(sub, stealth::LEN, pid.as_array(), &[Signer::from(&seeds)])?;
+        let s = data_mut(sub);
+        s[0] = DISC_STEALTH;
+        s[stealth::BUMP] = bump;
+        s[stealth::INDEX] = index;
+        s[stealth::VAULT..stealth::VAULT + 32].copy_from_slice(&vk);
+    }
+    req!(vault.lamports() >= vrent, err::INSUFFICIENT_FUNDS);
+    Ok(())
+}
+
+/// Gather a sub-wallet back into its vault: the vault's guardian or the relayer, never paused.
+/// SOL: [signer (s), config, vault (w), sub (w)] data: close u8 (1 = all lamports, account closed).
+/// Tokens: the same + [from (w, sub's token account), mint, to (w, vault's token account),
+/// token_program]: moves the whole balance and closes `from` (rent to the vault). data: 0.
+fn stealth_collect(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [g, cfg, vault, sub] = accs::<4>(a)?;
+    signer(g)?;
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    load_sub(pid, vault, sub)?;
+    owned(cfg, pid, DISC_CONFIG, config::LEN)?;
+    let gk = key(g);
+    req!(gk == rd_32(data(vault), vault::GUARDIAN) || gk == rd_32(data(cfg), config::RELAYER), err::UNAUTHORIZED);
+    req!(d.len() == 1 && d[0] <= 1, err::BAD_INSTRUCTION);
+    if a.len() == 4 {
+        if d[0] == 1 {
+            return close(sub, vault);
+        }
+        let back = sub.lamports().saturating_sub(rent_min(stealth::LEN)?);
+        return mv(sub, vault, back);
+    }
+    let [from, mint, to, tp] = accs::<4>(&a[4..])?;
+    let tpk = *key(tp);
+    req!((tpk == TOKEN_PROGRAM || tpk == TOKEN_2022_PROGRAM) && mint.owned_by(tp.address()) && mint.data_len() >= 82, err::BAD_MINT);
+    let m = *key(mint);
+    let amount = check_token_acc(from, &m, key(sub))?;
+    check_token_acc(to, &m, key(vault))?;
+    let mut x = [0u8; 10];
+    x[0] = 12; // TransferChecked
+    x[1..9].copy_from_slice(&amount.to_le_bytes());
+    x[9] = data(mint)[44];
+    let metas = [
+        InstructionAccount::writable(from.address()),
+        InstructionAccount::readonly(mint.address()),
+        InstructionAccount::writable(to.address()),
+        InstructionAccount::readonly_signer(sub.address()),
+    ];
+    with_vault_signer(sub, |sg| token_cpi(tp, &x, &metas, &[from, mint, to, sub], sg))?;
+    let metas = [InstructionAccount::writable(from.address()), InstructionAccount::writable(vault.address()), InstructionAccount::readonly_signer(sub.address())];
+    with_vault_signer(sub, |sg| token_cpi(tp, &[9], &metas, &[from, vault, sub], sg))
+}
+
+/// SHRINCS withdrawal straight from a sub-wallet, signed by the vault's key. Never paused.
+/// SOL: [vault (w), sigbuf (w), authority (w), sub (w), recipient (w)]
+/// tokens: [vault (w), sigbuf (w), authority (w), sub (w), sub_token (w), mint, destination (w), token_program]
+/// data: amount u64
+fn stealth_withdraw(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [vault, buf, authority, sub, x4] = accs::<5>(a)?;
+    req!(d.len() == 8, err::BAD_INSTRUCTION);
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    load_sub(pid, vault, sub)?;
+    let amount = rd_u64(d, 0);
+    if a.len() == 5 {
+        authorize(pid, vault, buf, authority, action::STEALTH_WITHDRAW_SOL, &[key(sub), key(x4), d])?;
+        let left = sub.lamports().checked_sub(amount).ok_or(e(err::INSUFFICIENT_FUNDS))?;
+        req!(left >= rent_min(stealth::LEN)?, err::INSUFFICIENT_FUNDS);
+        return mv(sub, x4, amount);
+    }
+    let [mint, dest, tp] = accs::<3>(&a[5..])?;
+    let tpk = *key(tp);
+    req!(tpk == TOKEN_PROGRAM || tpk == TOKEN_2022_PROGRAM, err::BAD_TOKEN_PROGRAM);
+    req!(mint.owned_by(tp.address()) && mint.data_len() >= 82, err::BAD_MINT);
+    authorize(pid, vault, buf, authority, action::STEALTH_WITHDRAW_SPL, &[key(sub), key(mint), key(dest), d])?;
+    let mut x = [0u8; 10];
+    x[0] = 12; // TransferChecked
+    x[1..9].copy_from_slice(d);
+    x[9] = data(mint)[44];
+    let metas = [
+        InstructionAccount::writable(x4.address()),
+        InstructionAccount::readonly(mint.address()),
+        InstructionAccount::writable(dest.address()),
+        InstructionAccount::readonly_signer(sub.address()),
+    ];
+    let ix = InstructionView { program_id: tp.address(), data: &x, accounts: &metas };
+    with_vault_signer(sub, |sg| invoke_signed(&ix, &[x4, mint, dest, sub], sg))
 }

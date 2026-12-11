@@ -47,7 +47,7 @@ export class HeliusWebhook {
   }
 
   private async dbAddresses(): Promise<string[]> {
-    const { rows } = await this.db.query("SELECT address FROM vaults UNION SELECT address FROM token_accounts");
+    const { rows } = await this.db.query("SELECT address FROM vaults UNION SELECT address FROM token_accounts UNION SELECT address FROM stealth_subs");
     return rows.map((r: { address: string }) => r.address);
   }
 

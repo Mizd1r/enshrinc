@@ -93,7 +93,14 @@ export async function balances(c: Ctx, address: string) {
   const accs = lists.flatMap((l, i) => l.value.map((a) => ({ address: a.pubkey.toBase58(), program: i === 0 ? TOKEN_PROGRAM : TOKEN_2022_PROGRAM, info: a.account.data.parsed?.info })))
     .filter((a) => a.info?.tokenAmount && a.info.mint !== WSOL_MINT.toBase58());
   // follow token accounts for deposits
-  for (const a of accs)
+  const own = accs.length;
+  // Stealth: the sub-wallets' SOL and tokens are part of the one balance
+  const st = (await c.db.query("SELECT 1 FROM stealth_subs WHERE vault = $1 LIMIT 1", [address])).rowCount ? await (await import("./stealth.ts")).mergeInto(c, address) : null;
+  const solLamports = BigInt(info.spendableLamports) + (st?.lamports ?? 0n);
+  if (st) {
+    for (const t of st.tokens) accs.push({ address: t.account, program: t.program, info: { mint: t.mint, tokenAmount: { amount: t.amount.toString(), decimals: t.decimals } } });
+  }
+  for (const a of accs.slice(0, own))
     if ((await c.db.query("INSERT INTO token_accounts(address, vault, mint) VALUES ($1,$2,$3) ON CONFLICT (address) DO NOTHING", [a.address, address, a.info.mint])).rowCount) c.watch([a.address]);
   const mints = [...new Set(accs.map((a) => a.info.mint as string))];
   const [meta, prices] = await Promise.all([
@@ -101,7 +108,7 @@ export async function balances(c: Ctx, address: string) {
     c.market.prices([WSOL_MINT.toBase58(), ...mints]).catch(() => new Map<string, number>()),
   ]);
   const solPrice = prices.get(WSOL_MINT.toBase58()) ?? null;
-  const solUsd = solPrice === null ? null : (Number(info.spendableLamports) / 1e9) * solPrice;
+  const solUsd = solPrice === null ? null : (Number(solLamports) / 1e9) * solPrice;
   const byMint = new Map<string, { mint: string; amount: bigint; decimals: number; accounts: string[]; program: string }>();
   for (const a of accs) {
     const x = byMint.get(a.info.mint) ?? { mint: a.info.mint, amount: 0n, decimals: a.info.tokenAmount.decimals, accounts: [] as string[], program: a.program.toBase58() };
@@ -119,7 +126,7 @@ export async function balances(c: Ctx, address: string) {
     };
   }).sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
   const totalUsd = (solUsd ?? 0) + tokens.reduce((s, t) => s + (t.usd ?? 0), 0);
-  return { vault: info, sol: { lamports: info.spendableLamports, priceUsd: solPrice, usd: solUsd }, tokens, totalUsd };
+  return { vault: info, sol: { lamports: solLamports.toString(), priceUsd: solPrice, usd: solUsd }, tokens, totalUsd };
 }
 
 export async function sessions(c: Ctx, address: string) {

@@ -76,6 +76,16 @@ export function checkGuardianRevoke(b64: string, o: { relayer: string; guardian:
   return bytes;
 }
 
+/** Stealth on/off: the guardian signs exactly one `stealth_set` for this vault, with the asked state. */
+export function checkStealthSet(b64: string, o: { relayer: string; guardian: string; programId: string; vault: string; on: boolean }) {
+  const { msg, bytes } = decode(b64);
+  const keys = base(msg, { relayer: o.relayer, signer: o.guardian, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId] });
+  const ix = msg.compiledInstructions.filter((i) => keys[i.programIdIndex].toBase58() === o.programId);
+  if (ix.length !== 1 || ix[0].data[0] !== IX.STEALTH_SET || ix[0].data.length !== 2 || ix[0].data[1] !== (o.on ? 1 : 0)) fail("expected a single Stealth switch");
+  if (keys[ix[0].accountKeyIndexes[1]].toBase58() !== o.vault) fail("this switches another wallet");
+  return bytes;
+}
+
 /** pump / PumpSwap `init_user_volume_accumulator` discriminator. */
 const INIT_UVA = [94, 6, 202, 115, 255, 96, 232, 183];
 

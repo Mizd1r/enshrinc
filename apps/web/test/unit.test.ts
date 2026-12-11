@@ -4,7 +4,7 @@ import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey, TransactionMessage, TransactionInstruction, ComputeBudgetProgram, SystemProgram } from "@solana/web3.js";
 import { Enshrinc, ROUTE, sha, createAtaIdempotent, WSOL_MINT, PUMP_FUN, PUMP_SWAP } from "../../../packages/enshrinc-sdk/src/index.ts";
 import { seal, open, WrongPassword, b64 } from "../src/lib/keystore.ts";
-import { checkLeafReservation, checkGuardianRevoke, checkSwap, TxCheckError } from "../src/lib/txcheck.ts";
+import { checkLeafReservation, checkGuardianRevoke, checkSwap, checkStealthSet, TxCheckError } from "../src/lib/txcheck.ts";
 import { unsignedTx } from "../src/lib/actions.ts";
 import { toBase, fromBase, isAddress } from "../src/lib/format.ts";
 
@@ -171,5 +171,15 @@ describe("mandate terms form", () => {
     expect(termsOf({ ...t, sharePct: "51" }, null).err).toMatch(/share/);
     expect(termsOf(t, 100n).err).toMatch(/wallet/);
     expect(termsOf({ ...t, routes: 0 }, null).err).toMatch(/route/);
+  });
+});
+
+describe("Stealth switch check", () => {
+  const o = { relayer: relayer.toBase58(), guardian: guardian.toBase58(), programId: P.programId.toBase58(), vault: vault.toBase58(), on: true };
+  it("accepts the asked switch for this wallet", () => { expect(() => checkStealthSet(msgB64([cb, P.stealthSet(guardian, vault, true)]), o)).not.toThrow(); });
+  it("rejects the opposite state, another wallet, or anything bundled", () => {
+    expect(() => checkStealthSet(msgB64([P.stealthSet(guardian, vault, false)]), o)).toThrow(/single Stealth switch/);
+    expect(() => checkStealthSet(msgB64([P.stealthSet(guardian, Keypair.generate().publicKey, true)]), o)).toThrow(/another wallet/);
+    expect(() => checkStealthSet(msgB64([P.stealthSet(guardian, vault, true), P.revokeSessionGuardian(guardian, vault, Keypair.generate().publicKey, relayer)]), o)).toThrow(/single Stealth switch/);
   });
 });

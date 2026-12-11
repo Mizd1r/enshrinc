@@ -51,6 +51,7 @@ await app.listen({ port: env.port, host: env.host });
 if (process.env.INDEXER !== "0") indexer.start();
 if (process.env.MONITOR !== "0") monitor.start();
 const stopLend = process.env.LEND_TICK !== "0" ? (await import("./lend.ts")).start(c) : () => {};
-const stop = async () => { stopLend(); indexer.stop(); webhook.stop(); monitor.stop(); await app.close(); await db.end(); await kv.close(); process.exit(0); };
+const stopStealth = process.env.STEALTH_TICK !== "0" ? (await import("./stealth.ts")).start(c) : () => {};
+const stop = async () => { stopLend(); stopStealth(); indexer.stop(); webhook.stop(); monitor.stop(); await app.close(); await db.end(); await kv.close(); process.exit(0); };
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

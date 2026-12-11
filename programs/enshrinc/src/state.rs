@@ -121,6 +121,11 @@ pub mod ix {
     pub const MANDATE_SETTLE: u8 = 19;
     pub const MANDATE_CLOSE: u8 = 20;
     pub const MANDATE_SWEEP: u8 = 21;
+    // Stealth
+    pub const STEALTH_SET: u8 = 22;
+    pub const STEALTH_FUND: u8 = 23;
+    pub const STEALTH_COLLECT: u8 = 24;
+    pub const STEALTH_WITHDRAW: u8 = 25;
 }
 
 /// `SetConfig` field selector.
@@ -139,6 +144,10 @@ pub mod action {
     pub const UPDATE_SESSION: u8 = 4;
     pub const REVOKE_SESSION: u8 = 5;
     pub const CREATE_MANDATE: u8 = 6;
+    /// params: sub_wallet, recipient, amount u64
+    pub const STEALTH_WITHDRAW_SOL: u8 = 7;
+    /// params: sub_wallet, mint, destination, amount u64
+    pub const STEALTH_WITHDRAW_SPL: u8 = 8;
 }
 
 pub mod side {
@@ -156,6 +165,7 @@ pub const DISC_SESSION: u8 = 4;
 pub const DISC_LAUNCH: u8 = 5;
 pub const DISC_LAUNCH_CFG: u8 = 6;
 pub const DISC_MANDATE: u8 = 7;
+pub const DISC_STEALTH: u8 = 8;
 
 // ---- PDA seeds ----
 pub const SEED_CONFIG: &[u8] = b"config";
@@ -168,6 +178,7 @@ pub const SEED_LAUNCH_CFG: &[u8] = b"launch_cfg";
 pub const SEED_BUYBACK: &[u8] = b"buyback";
 pub const SEED_BUYBACK_WSOL: &[u8] = b"buyback_wsol";
 pub const SEED_MANDATE: &[u8] = b"mandate";
+pub const SEED_STEALTH: &[u8] = b"stealth";
 
 /// Config: [disc, bump, paused, _pad5] admin(8..40) treasury(40..72) relayer(72..104)
 pub mod config {
@@ -181,8 +192,12 @@ pub mod config {
 
 /// Vault: [disc, bump, scheme, sf_shape, sf_depth, _pad3] nonce(8) next_leaf(16) id(24..56)
 /// shrincs_pubkey(56..104) guardian(104..136) launches u8 (136) buyback_cap_bps u16 (138..140)
+/// stealth u8 (140)
 pub mod vault {
     pub const LEN: usize = 144;
+    /// 1 = the owner switched Stealth on (guardian-signed): the relayer may move the vault's
+    /// SOL into its own sub-wallets. Collecting back and withdrawing never depend on it.
+    pub const STEALTH: usize = 140;
     /// 1 once the vault has launched a coin through Enshrinc Launch: from then on its
     /// `session_swap` and `withdraw_spl` carry the mint's launch PDA (see `launch`).
     pub const LAUNCHES: usize = 136;
@@ -336,6 +351,19 @@ pub fn mandate_due(equity: u64, hwm: u64, share_bps: u16) -> u64 {
     ((equity.saturating_sub(hwm) as u128 * share_bps.min(MAX_SHARE_BPS) as u128) / 10_000) as u64
 }
 
+// ---------------- Stealth ----------------
+
+/// Stealth sub-wallet, PDA ["stealth", vault, index u8]: a trading account of the vault that
+/// the vault's session keys trade from, so trades don't all come from one address.
+/// Money gets in only from its vault (inside the program) and out only to its vault or by a
+/// SHRINCS signature of the vault's key. [disc, bump, index, _pad5] vault(8..40)
+pub mod stealth {
+    pub const LEN: usize = 40;
+    pub const BUMP: usize = 1;
+    pub const INDEX: usize = 2;
+    pub const VAULT: usize = 8;
+}
+
 /// SPL Token / Token-2022 account base layout.
 pub mod token_acc {
     pub const LEN: usize = 165;
@@ -397,6 +425,8 @@ pub mod err {
     pub const MANDATE_FULL: u32 = 39;
     /// Mandate: closed (or, for a sweep, still open).
     pub const MANDATE_CLOSED: u32 = 40;
+    /// Stealth is not switched on for this vault.
+    pub const STEALTH_OFF: u32 = 41;
 }
 
 /// Vault id = sha256("enshrinc:vault:v1" ‖ pubkey ‖ guardian ‖ shape ‖ depth). Binding all

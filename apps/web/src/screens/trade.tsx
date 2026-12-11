@@ -191,7 +191,8 @@ function TradePanel({ token, sellPct, onTraded }: { token: TokenInfo; sellPct: n
   const [err, setErr] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const holding = w.balances?.tokens.find((x) => x.mint === token.mint);
-  const solFree = w.balances ? BigInt(w.balances.vault.spendableLamports) : 0n;
+  // one balance: with Stealth on this includes the sub-wallets (a buy is paid from one of them)
+  const solFree = w.balances ? BigInt(w.balances.sol.lamports) : 0n;
   const paused = w.cfg.pause.trading;
 
   useEffect(() => { setQuote(null); setErr(null); }, [token.mint, side, keyId]);

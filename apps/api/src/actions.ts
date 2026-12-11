@@ -16,6 +16,7 @@ import { ApiError, bad, notFound, limited, ruleViolation } from "./errors.ts";
 import { ownedVault, vaultState, sessions } from "./vaults.ts";
 import { userTier } from "./tiers.ts";
 import { compile, feeEstimate, type PendingTx } from "./chain.ts";
+import { logError } from "./db.ts";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 import {
   actionFromJson, actionMessage, actionInstruction, isLaunchVault, decodeLaunch, launchLeftToday, createAtaIdempotent, ata, sha, DOMAIN, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, MAX_SIG_LEN, SESSION,
@@ -76,6 +77,15 @@ export async function prepare(c: Ctx, u: User, body: { vault: string; action: an
         if (a.amount > left) throw ruleViolation("launch_limit", `Your launch rules allow moving ${left.toString()} more raw units of this coin today`, { left: left.toString() });
       }
     }
+  }
+  // Stealth: what sits in the sub-wallets is gathered into the vault first (internal moves,
+  // relayer-paid); the withdrawal itself is the usual SHRINCS-signed one from the vault.
+  if ((a.kind === "withdraw_sol" || a.kind === "withdraw_spl") && (await c.db.query("SELECT 1 FROM stealth_subs WHERE vault = $1 LIMIT 1", [body.vault])).rowCount) {
+    const v = new PublicKey(body.vault);
+    const short = a.kind === "withdraw_sol"
+      ? await c.chain.conn.getAccountInfo(v, "confirmed").then(async (i) => !i || BigInt(i.lamports - (await c.chain.conn.getMinimumBalanceForRentExemption(i.data.length))) < a.amount)
+      : await c.chain.conn.getTokenAccountBalance(ata(v, a.mint, a.tokenProgram), "confirmed").then((b) => BigInt(b.value.amount) < a.amount, () => true);
+    if (short) await (await import("./stealth.ts")).gatherAll(c, body.vault, false, a.kind === "withdraw_spl" ? a.mint.toBase58() : "SOL").catch((e) => logError(c.db, "stealth_gather", e));
   }
   if (a.kind === "create_mandate") {
     // only through the hidden /v1/lend route (feature gate there); here: tier + readable checks
@@ -220,6 +230,7 @@ export async function submitParked(c: Ctx, u: User, id: string, input: { signedT
   if (p.vault) c.poke(p.vault);
   if (p.kind === "launch") await (await import("./launch.ts")).recordLaunch(c, p, sig);
   if (p.kind === "lend_close") await (await import("./lend.ts")).afterClose(c, p);
+  if (p.kind === "stealth_set" && p.vault) await (await import("./stealth.ts")).afterToggle(c, p.vault, p.meta.on === true);
   if (p.kind === "swap" && p.meta.mandate) (await import("./lend.ts")).forget(String(p.meta.mandate));
   if (p.kind === "action_open") return { openSignature: sig, ...(await finish(c, u, p.meta.job as ActionJob)) };
   return { signature: sig };
