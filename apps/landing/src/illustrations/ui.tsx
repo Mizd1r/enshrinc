@@ -4,8 +4,8 @@
  * visualization, fingerprint), rewritten for Enshrinc content and the
  * Wyper/Enshrinc palette.
  */
-import { motion, useInView } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSeen } from '@/lib/inview'
 import { BadgeCheck, Ban, Clock3, FileCode2, Fingerprint, Lock, Pause, ShieldCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { FingerprintIllustration } from './tailark/fingerprint'
@@ -14,8 +14,7 @@ const card = 'bg-illustration ring-border-illustration rounded-2xl border border
 
 /* adapted from Tailark "memory-usage": leaf counter, burned on-chain before signing */
 export function LeafCounter() {
-  const ref = useRef<HTMLDivElement>(null)
-  const inView = useInView(ref, { once: true })
+  const [ref, inView] = useSeen<HTMLDivElement>()
   const [used, setUsed] = useState(9)
   useEffect(() => {
     if (!inView) return
@@ -107,8 +106,7 @@ export function VerifiedBuild() {
 
 /* replay protection: each action signs program, vault, action, nonce, params */
 export function NonceMessage() {
-  const ref = useRef<HTMLDivElement>(null)
-  const inView = useInView(ref, { once: true })
+  const [ref, inView] = useSeen<HTMLDivElement>()
   const [n, setN] = useState(41)
   useEffect(() => {
     if (!inView) return
@@ -124,7 +122,7 @@ export function NonceMessage() {
           <span key={p} className="flex items-center gap-1">
             <span className={cn('rounded-md px-1.5 py-1 ring-1', p === 'nonce' ? 'bg-accent text-accent-foreground ring-[#d9c9ff]' : 'bg-foreground/[.04] text-foreground ring-foreground/10')}>
               {p === 'nonce' ? (
-                <motion.span key={n} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="inline-block">nonce {n}</motion.span>
+                <span key={n} className="swap-in inline-block">nonce {n}</span>
               ) : p}
             </span>
             {i < parts.length - 1 && <span className="text-muted-foreground">‖</span>}
@@ -153,8 +151,7 @@ export function BrowserKey() {
 
 /* session key: a fast key with hard limits, signed by SHRINCS */
 export function SessionKeyCard() {
-  const ref = useRef<HTMLDivElement>(null)
-  const inView = useInView(ref, { once: true, margin: '-15%' })
+  const [ref, inView] = useSeen<HTMLDivElement>('0px 0px -15% 0px')
   const rows = [
     { k: 'Per trade', v: '2 SOL', w: '28%' },
     { k: 'Daily cap', v: '6.4 / 10 SOL', w: '64%' },
@@ -179,10 +176,10 @@ export function SessionKeyCard() {
         <div className="mt-5 text-[11px] uppercase tracking-[.1px] text-muted-foreground">Routes</div>
         <div className="mt-2 flex gap-1.5">
           {['Jupiter', 'pump.fun', 'PumpSwap'].map((r, i) => (
-            <motion.span key={r} initial={{ opacity: 0, y: 6 }} animate={inView ? { opacity: 1, y: 0 } : {}} transition={{ delay: 0.2 + i * 0.1 }}
-              className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-foreground ring-1 ring-foreground/10">
+            <span key={r} style={{ transitionDelay: `${0.2 + i * 0.1}s` }}
+              className={cn('flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-foreground ring-1 ring-foreground/10 transition-[opacity,transform] duration-500', inView ? 'opacity-100' : 'translate-y-1.5 opacity-0')}>
               <span className="size-1.5 rounded-full bg-brand" />{r}
-            </motion.span>
+            </span>
           ))}
         </div>
 
@@ -191,7 +188,7 @@ export function SessionKeyCard() {
             <div key={r.k}>
               <div className="flex justify-between text-sm"><span className="text-muted-foreground">{r.k}</span><span className="tabular-nums text-foreground">{r.v}</span></div>
               <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-foreground/[.07]">
-                <motion.div className="h-full rounded-full bg-linear-to-r from-ink to-brand" initial={{ width: 0 }} animate={inView ? { width: r.w } : {}} transition={{ duration: 1.1, delay: 0.35 + i * 0.12, ease: [0.22, 1, 0.36, 1] }} />
+                <div className="h-full rounded-full bg-linear-to-r from-ink to-brand transition-[width] duration-[1100ms] ease-[cubic-bezier(.22,1,.36,1)]" style={{ width: inView ? r.w : 0, transitionDelay: `${0.35 + i * 0.12}s` }} />
               </div>
             </div>
           ))}
@@ -203,11 +200,11 @@ export function SessionKeyCard() {
         </div>
       </div>
       {/* floating trade receipt */}
-      <motion.div initial={{ opacity: 0, x: 16, y: 10 }} animate={inView ? { opacity: 1, x: 0, y: 0 } : {}} transition={{ delay: 0.9, duration: 0.6 }}
-        className={cn(card, 'absolute -bottom-8 -right-3 flex items-center gap-2.5 px-3 py-2 text-xs md:-right-10')}>
+      <div style={{ transitionDelay: '0.9s' }}
+        className={cn(card, 'transition-[opacity,transform] duration-700', inView ? 'opacity-100' : 'translate-x-4 translate-y-2.5 opacity-0', 'absolute -bottom-8 -right-3 flex items-center gap-2.5 px-3 py-2 text-xs md:-right-10')}>
         <span className="grid size-6 place-items-center rounded-full bg-accent text-accent-foreground">↺</span>
         <span><span className="block text-foreground">Swap filled, back to vault</span><span className="block text-muted-foreground">within limits · fee 0.5 %</span></span>
-      </motion.div>
+      </div>
     </div>
   )
 }

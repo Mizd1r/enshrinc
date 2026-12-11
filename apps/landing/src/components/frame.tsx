@@ -1,70 +1,86 @@
-import { motion, type HTMLMotionProps } from 'motion/react'
-import type { ReactNode } from 'react'
+import { Children, createElement, isValidElement, type CSSProperties, type ElementType, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { useInViewOnce, useSeen } from '@/lib/inview'
 
 /* Wyper frame: dotted gutters, an outer rail, an inner 1200px column with
-   hairline sides, and "+" crosshairs wherever a hairline meets a rail. */
+   hairline sides, and bold "+" crosshairs wherever a hairline meets a rail. */
 
+/* Wyper frame (measured on the original): dots only outside an outer rail that
+   sits 88px from the viewport edges; between the outer rail and the centred
+   1200px column the page is plain. Section breaks run rail to rail, inner
+   rules stay inside the column. The outer frame is a size container so a rule
+   can reach the outer rails with 100cqw. */
 export function Page({ children }: { children: ReactNode }) {
   return (
-    <div className="dots min-h-screen">
-      <div className="relative mx-auto max-w-[1264px] border-x border-line bg-background">
-        <div className="relative mx-3 border-x border-line md:mx-8">{children}</div>
+    <div className="dots min-h-screen overflow-x-clip">
+      <div className="frame relative mx-3 border-x border-line bg-background md:mx-[88px]">
+        <div className="relative mx-auto max-w-[1200px] border-line md:border-x">{children}</div>
       </div>
     </div>
   )
 }
 
-export function Cross({ className }: { className?: string }) {
-  return (
-    <span aria-hidden className={cn('pointer-events-none absolute z-10 size-[9px] -translate-x-1/2 -translate-y-1/2', className)}>
-      <span className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-ink" />
-      <span className="absolute left-0 top-1/2 h-px w-full -translate-y-1/2 bg-ink" />
-    </span>
-  )
+export function Cross({ className, style }: { className?: string; style?: CSSProperties }) {
+  return <span aria-hidden className={cn('cross', className)} style={style} />
 }
 
-/** Full-width hairline across the inner column with crosshairs on both rails. */
-export function Rule({ className, ticks = true }: { className?: string; ticks?: boolean }) {
+/**
+ * Hairline with crosshairs on the column rails (and on `marks`, % of the
+ * column). `full` makes it a section break: the line runs to the outer rails
+ * and gets crosses there too. On reveal the line draws out from the centre and
+ * the crosses spin in.
+ */
+export function Rule({ className, marks = [], full = false }: { className?: string; marks?: number[]; full?: boolean }) {
+  const ref = useInViewOnce<HTMLDivElement>()
   return (
-    <div aria-hidden className={cn('relative h-px w-full bg-line', className)}>
+    <div ref={ref} aria-hidden className={cn('rule relative z-20 h-px w-full', className)}>
+      <span className={cn('rule-line absolute inset-y-0 bg-line', full ? 'rule-full' : 'inset-x-0')} />
       <Cross className="left-0 top-0" />
       <Cross className="left-full top-0" />
-      {ticks && (
-        <>
-          <span className="absolute -left-3 top-0 hidden h-px w-1.5 -translate-y-px bg-ink md:-left-8 md:block" />
-          <span className="absolute -right-3 top-0 hidden h-px w-1.5 -translate-y-px bg-ink md:-right-8 md:block" />
-        </>
-      )}
+      {full && <Cross className="cross-out-l top-0 hidden md:block" />}
+      {full && <Cross className="cross-out-r top-0 hidden md:block" />}
+      {marks.map(m => <Cross key={m} className="top-0 hidden md:block" style={{ left: `${m}%` }} />)}
     </div>
   )
 }
 
-export function Reveal({ className, delay = 0, y = 18, children, ...rest }: HTMLMotionProps<'div'> & { delay?: number; y?: number }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y, filter: 'blur(6px)' }}
-      whileInView={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-      viewport={{ once: true, margin: '0px 0px -12% 0px' }}
-      transition={{ duration: 0.7, delay, ease: [0.22, 1, 0.36, 1] }}
-      className={className}
-      {...rest}
-    >
-      {children}
-    </motion.div>
+type RevealKind = 'up' | 'clip' | 'scale' | 'left' | 'right'
+
+/** CSS-driven reveal (one shared IntersectionObserver, no JS animation loop). */
+export function Reveal({ as = 'div', kind = 'up', delay = 0, className, style, children, ...rest }: { as?: ElementType; kind?: RevealKind; delay?: number; className?: string; style?: CSSProperties; children?: ReactNode } & Record<string, unknown>) {
+  // state-driven so a parent re-render that changes className keeps `.in`
+  const [ref, seen] = useSeen<HTMLElement>()
+  return createElement(as, { ref, className: cn('rv', `rv-${kind}`, seen && 'in', className), style: { ...style, '--d': `${delay}s` } as CSSProperties, ...rest }, children)
+}
+
+/** Title that resolves word by word: rise, unblur, unskew. */
+export function Words({ text, className, as = 'h2', delay = 0 }: { text: string; className?: string; as?: ElementType; delay?: number }) {
+  const ref = useInViewOnce<HTMLElement>()
+  const words = text.split(' ')
+  return createElement(
+    as,
+    { ref, className: cn('words', className), 'aria-label': text, style: { '--d': `${delay}s` } as CSSProperties },
+    words.map((w, i) => (
+      <span key={i} aria-hidden className="word" style={{ '--i': i } as CSSProperties}>
+        <span>{w}</span>
+      </span>
+    )).flatMap((el, i) => (i < words.length - 1 ? [el, ' '] : [el])),
   )
 }
 
+/** Stagger direct children: each gets --i for CSS delays. */
+export function Stagger({ children }: { children: ReactNode }) {
+  return <>{Children.map(children, (c, i) => (isValidElement(c) ? <span className="contents" style={{ '--i': i } as CSSProperties}>{c}</span> : c))}</>
+}
+
 /** Section head: "// EYEBROW", display title, muted lede. */
-export function Head({ eyebrow, title, lede, className }: { eyebrow: string; title: ReactNode; lede?: ReactNode; className?: string }) {
+export function Head({ eyebrow, title, lede, className }: { eyebrow: string; title: string; lede?: ReactNode; className?: string }) {
   return (
     <div className={cn('mx-auto flex max-w-[640px] flex-col items-center px-6 text-center', className)}>
-      <Reveal><p className="eyebrow">// {eyebrow}</p></Reveal>
-      <Reveal delay={0.06}>
-        <h2 className="h-display mt-5 text-balance text-[32px] leading-[1.15] text-ink md:text-[40px]">{title}</h2>
-      </Reveal>
+      <Reveal kind="up"><p className="eyebrow">// {eyebrow}</p></Reveal>
+      <Words text={title} delay={0.05} className="h-display mt-5 text-balance text-[32px] leading-[1.15] text-ink md:text-[40px]" />
       {lede && (
-        <Reveal delay={0.12}>
+        <Reveal kind="up" delay={0.25}>
           <p className="mt-4 text-pretty text-[16px] leading-6 text-soft">{lede}</p>
         </Reveal>
       )}

@@ -1,8 +1,7 @@
-import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { Atom, Boxes, Feather, Repeat2, ShieldCheck } from 'lucide-react'
 import { Mark } from '@/components/brand'
-import { Cross, Head, Rule } from '@/components/frame'
+import { Head, Rule } from '@/components/frame'
 import { ExposedIllustration } from '@/illustrations/iso/trees'
 import { cn } from '@/lib/utils'
 
@@ -40,16 +39,14 @@ export function Why() {
   const f = facts[i]
   return (
     <section id="why">
-      <div className="pb-16 pt-24 md:pb-20 md:pt-[120px]">
+      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[168px]">
         <Head eyebrow="Why quantum-safe" title="The day the curve breaks, your vault won't" lede="Quantum computers are a question of when, not if. Funds signed for with ed25519 can't be rescued after the fact. Funds in Enshrinc never depended on it." />
       </div>
-      <Rule />
+      <Rule marks={[20, 80]} />
       <div className="grid md:grid-cols-[240px_1fr_240px]">
         <div className="dots hidden opacity-70 md:block" />
         <div className="relative min-h-[400px] overflow-hidden border-line bg-white px-6 py-6 md:border-x">
-          <Cross className="left-0 top-0 hidden md:block" /><Cross className="left-full top-0 hidden md:block" />
-          <AnimatePresence mode="wait">
-            <motion.div key={i} initial={{ opacity: 0, y: 10, filter: 'blur(4px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -8, filter: 'blur(4px)' }} transition={{ duration: 0.4 }} className="flex h-full min-h-[352px] flex-col">
+          <div key={i} className="swap-in flex h-full min-h-[352px] flex-col">
               <p className="max-w-[570px] text-pretty text-[18px] leading-[29px] text-ink">{f.quote}</p>
               <div className="mt-auto flex items-center gap-3 pt-10">
                 <span className="grid size-12 place-items-center rounded-full bg-ink shadow-[0_0_0_1px_#e5e5e5,0_0_0_3px_#fff_inset]"><Mark className="size-5 text-white" /></span>
@@ -58,13 +55,12 @@ export function Why() {
                   <span className="block text-[16px] leading-6 text-soft">{f.role}</span>
                 </span>
               </div>
-            </motion.div>
-          </AnimatePresence>
+          </div>
           <ExposedIllustration className="pointer-events-none absolute -bottom-4 right-2 hidden w-[230px] opacity-90 lg:block" />
         </div>
         <div className="dots hidden opacity-70 md:block" />
       </div>
-      <Rule />
+      <Rule marks={[20, 40, 60, 80]} />
       <div className="grid grid-cols-2 md:grid-cols-5">
         {facts.map((x, k) => (
           <button key={x.name} onClick={() => setI(k)} aria-pressed={i === k}
@@ -74,7 +70,7 @@ export function Why() {
           </button>
         ))}
       </div>
-      <Rule />
+      <Rule full />
     </section>
   )
 }

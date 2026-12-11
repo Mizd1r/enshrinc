@@ -1,8 +1,8 @@
-import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { KeyRound, ShieldCheck, Zap } from 'lucide-react'
 import { DashboardSlot } from '@/components/dashboard-slot'
 import { Head, Reveal, Rule } from '@/components/frame'
+import { Fluted } from '@/components/glass'
 import { cn } from '@/lib/utils'
 
 const tabs = [
@@ -23,37 +23,35 @@ export function Features() {
 
   return (
     <section id="features">
-      <div className="pb-16 pt-24 md:pb-20 md:pt-[150px]">
+      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[176px]">
         <Head eyebrow="Features" title="Only you can move your money" lede="Enshrinc keeps funds in an on-chain vault that answers to one hash-based key. Trading stays fast, and withdrawals stay yours." />
       </div>
-      <Rule />
+      <Rule marks={[33.333, 66.666]} />
       <div className="grid md:grid-cols-3" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
         {tabs.map((t, i) => (
-          <button key={t.title} onClick={() => setActive(i)}
+          <Reveal as="button" kind="clip" delay={i * 0.1} key={t.title} onClick={() => setActive(i)}
             className={cn('relative bg-white px-6 pb-6 pt-12 text-left transition-colors md:pb-8', i > 0 && 'border-t border-line md:border-l md:border-t-0', active !== i && 'bg-background hover:bg-white')}>
             <span className="absolute left-0 top-0 h-[2px] w-full overflow-hidden">
               {active === i && (
-                <motion.span key={`${active}-${paused}`} className="block h-full bg-ink" initial={{ width: paused ? '100%' : '0%' }} animate={{ width: '100%' }} transition={{ duration: paused ? 0 : DURATION / 1000, ease: 'linear' }} />
+                <span key={active} className="tab-progress block h-full origin-left bg-ink" style={{ animationDuration: `${DURATION}ms`, animationPlayState: paused ? 'paused' : 'running' }} />
               )}
             </span>
             <t.icon className={cn('size-5 stroke-[1.5] transition-colors', active === i ? 'text-brand' : 'text-ink')} />
             <h3 className="mt-8 text-[22px] leading-[28.6px] tracking-[-.1px] text-ink">{t.title}</h3>
             <p className={cn('mt-3 max-w-[300px] text-[16px] leading-6 transition-colors', active === i ? 'text-ink' : 'text-soft')}>{t.text}</p>
-          </button>
+          </Reveal>
         ))}
       </div>
-      <Rule />
+      <Rule marks={[33.333, 66.666]} />
       <div className="relative overflow-hidden bg-[#0a0a0a] px-4 py-8 md:px-[220px] md:py-5">
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-[radial-gradient(60%_80%_at_50%_100%,rgba(124,66,250,.38),rgba(48,5,157,.18)_45%,transparent_75%)]" />
-        <Reveal y={30} className="relative">
-          <AnimatePresence mode="wait">
-            <motion.div key={active} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}>
-              <DashboardSlot dark variant={tabs[active].variant} />
-            </motion.div>
-          </AnimatePresence>
+        <Fluted tone="dark" ribs={20} />
+        <Reveal kind="scale" className="relative">
+          <div key={active} className="swap-in">
+            <DashboardSlot dark variant={tabs[active].variant} />
+          </div>
         </Reveal>
       </div>
-      <Rule />
+      <Rule full />
     </section>
   )
 }

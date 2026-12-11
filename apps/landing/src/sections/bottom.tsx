@@ -1,8 +1,8 @@
-import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { Check, Plus } from 'lucide-react'
 import { Logo } from '@/components/brand'
-import { APP_URL, DOCS_URL, EXPLORER_URL, GITHUB_URL, Head, Reveal, Rule, VERIFY_URL } from '@/components/frame'
+import { APP_URL, DOCS_URL, EXPLORER_URL, GITHUB_URL, Head, Reveal, Rule, VERIFY_URL, Words } from '@/components/frame'
+import { Fluted } from '@/components/glass'
 import { cn } from '@/lib/utils'
 
 /* ── Tiers (Wyper pricing) ─────────────────────────────────────────────────── */
@@ -16,27 +16,28 @@ const tiers = [
 export function Tiers() {
   return (
     <section id="tiers">
-      <div className="pb-16 pt-24 md:pb-20 md:pt-[120px]">
+      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[168px]">
         <Head eyebrow="Tiers" title="Free to hold. Cheaper to trade." lede="Withdrawals and deposits never have a platform fee. Your tier only sets the trading fee and how many session keys you can run." />
       </div>
-      <Rule />
+      <Rule marks={[33.333, 66.666]} />
       <div className="grid md:grid-cols-3">
         {tiers.map((t, i) => {
           const dark = i === 1
           return (
-            <Reveal key={t.name} delay={i * 0.06} y={20} className={cn('px-6 pb-16 pt-6 md:pb-[88px]', dark ? 'bg-ink text-white' : 'bg-white', i > 0 && !dark && 'border-t border-line md:border-t-0')}>
-              <div className="flex items-center justify-between">
+            <Reveal kind="clip" key={t.name} delay={i * 0.12} className={cn('relative overflow-hidden px-6 pb-16 pt-6 md:pb-[88px]', dark ? 'bg-ink text-white' : 'bg-white', i > 0 && !dark && 'border-t border-line md:border-t-0')}>
+              {dark && <Fluted tone="dark" ribs={9} />}
+              <div className="relative flex items-center justify-between">
                 <h3 className="text-[22px] leading-[28.6px] tracking-[-.1px]">{t.name}</h3>
                 {t.badge && <span className="rounded-[2px] bg-[#e0d1ff] px-2 py-0.5 text-[12px] uppercase leading-[18px] tracking-[.1px] text-ink">{t.badge}</span>}
               </div>
-              <p className={cn('mt-2 text-[14px] leading-[21px]', dark ? 'text-white/85' : 'text-muted-foreground')}>{t.note}</p>
-              <div className="mt-6 flex items-baseline gap-3">
+              <p className={cn('relative mt-2 text-[14px] leading-[21px]', dark ? 'text-white/85' : 'text-muted-foreground')}>{t.note}</p>
+              <div className="relative mt-6 flex items-baseline gap-3">
                 <span className="h-display text-[40px] leading-[52px]">{t.price}</span>
                 <span className={cn('text-[14px]', dark ? 'text-white/70' : 'text-muted-foreground')}>/ {t.unit}</span>
               </div>
-              <a href={APP_URL} className={cn('btn mt-5 w-full', dark ? 'btn-primary' : 'btn-dark')}>Open app</a>
-              <p className={cn('eyebrow mt-10', dark ? 'text-white/80' : 'text-muted-foreground')}>Includes</p>
-              <ul className="mt-4 space-y-3">
+              <a href={APP_URL} className={cn('btn relative mt-5 w-full', dark ? 'btn-primary' : 'btn-dark')}>Open app</a>
+              <p className={cn('eyebrow relative mt-10', dark ? 'text-white/80' : 'text-muted-foreground')}>Includes</p>
+              <ul className="relative mt-4 space-y-3">
                 {t.items.map(it => (
                   <li key={it} className="flex items-center gap-4 text-[14px] leading-[22px]"><Check className={cn('size-4 shrink-0 stroke-[1.75]', dark ? 'text-lavender' : 'text-ink')} />{it}</li>
                 ))}
@@ -45,11 +46,11 @@ export function Tiers() {
           )
         })}
       </div>
-      <Rule />
+      <Rule marks={[33.333, 66.666]} />
       <p className="mx-auto max-w-[720px] px-6 py-6 text-center text-[12px] leading-[18px] text-muted-foreground">
         Tier is based on the dollar value of $ENSHRINC on your login wallet at the current price. During the beta everyone gets the tier set by Enshrinc. $ENSHRINC gives access to features only: no staking, no voting, no fee sharing, and nothing here promises a return.
       </p>
-      <Rule />
+      <Rule full />
     </section>
   )
 }
@@ -69,7 +70,7 @@ export function Faq() {
   const [open, setOpen] = useState(0)
   return (
     <section id="faq">
-      <div className="pb-14 pt-24 md:pt-[120px]">
+      <div className="pb-14 pt-28 md:pb-[72px] md:pt-[168px]">
         <Head eyebrow="FAQ" title="Everything you need to know" lede="Custody, keys, limits and what happens if we disappear. More in the user guide." />
       </div>
       <div className="mx-auto max-w-[700px] px-4 pb-24 md:pb-[120px]">
@@ -80,18 +81,16 @@ export function Faq() {
                 {q}
                 <Plus className={cn('size-[18px] shrink-0 stroke-[1.5] transition-transform duration-300', open === i && 'rotate-45')} />
               </button>
-              <AnimatePresence initial={false}>
-                {open === i && (
-                  <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+              <div className={cn('grid transition-[grid-template-rows,opacity] duration-500 ease-[cubic-bezier(.22,1,.36,1)]', open === i ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
+                  <div className="overflow-hidden">
                     <p className="border-t border-line px-6 py-6 text-[15px] leading-6 text-soft">{a}</p>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                  </div>
+              </div>
             </div>
           ))}
         </div>
       </div>
-      <Rule />
+      <Rule full />
     </section>
   )
 }
@@ -102,19 +101,19 @@ export function Cta() {
   return (
     <section>
       <div className="h-24 md:h-40" />
-      <Rule />
-      <div className="relative overflow-hidden bg-[linear-gradient(180deg,#7c42fa_0%,#6a2cf5_100%)] px-6 py-24 text-center md:py-[118px]">
-        <div aria-hidden className="cta-stripes absolute inset-0" />
-        <Reveal className="relative mx-auto max-w-[680px]">
-          <h2 className="h-display text-[34px] leading-[1.1] text-white md:text-[44px]">Move your SOL somewhere <span className="whitespace-nowrap">quantum-safe</span></h2>
-          <p className="mt-4 text-[16px] leading-6 text-white/85">Create a wallet in a couple of minutes. Deposit from any wallet or exchange, and withdraw whenever you want, with no platform fee.</p>
-          <div className="mt-8 flex flex-wrap justify-center gap-3">
+      <Rule full />
+      <div className="relative overflow-hidden bg-brand px-6 py-24 text-center md:py-[118px]">
+        <Fluted tone="cta" ribs={26} />
+        <div className="relative mx-auto max-w-[680px]">
+          <Words text="Move your SOL somewhere quantum-safe" className="h-display text-[34px] leading-[1.1] text-white md:text-[44px]" />
+          <Reveal kind="up" delay={0.35}><p className="mt-4 text-[16px] leading-6 text-white/85">Create a wallet in a couple of minutes. Deposit from any wallet or exchange, and withdraw whenever you want, with no platform fee.</p></Reveal>
+          <Reveal kind="up" delay={0.5} className="mt-8 flex flex-wrap justify-center gap-3">
             <a href={APP_URL} className="btn btn-dark">Open app</a>
             <a href={DOCS_URL} className="btn bg-white/12 text-white shadow-[0_0_0_1px_rgba(255,255,255,.28)] backdrop-blur hover:bg-white/20">Read the guide</a>
-          </div>
-        </Reveal>
+          </Reveal>
+        </div>
       </div>
-      <Rule />
+      <Rule full />
     </section>
   )
 }
@@ -125,7 +124,9 @@ export function Footer() {
     ['Resources', [['App', APP_URL], ['User guide', DOCS_URL], ['GitHub', GITHUB_URL], ['Verified build', VERIFY_URL], ['Program on Explorer', EXPLORER_URL]]],
   ] as const
   return (
-    <footer className="grid gap-10 px-6 pb-16 pt-8 md:grid-cols-[1.6fr_1fr_1fr]">
+    <footer className="relative overflow-hidden">
+      <Fluted tone="foot" ribs={24} className="top-auto h-[62%]" />
+      <div className="relative grid gap-10 px-6 pb-[200px] pt-10 md:grid-cols-[1.6fr_1fr_1fr] md:pb-[260px]">
       <div>
         <Logo />
         <p className="mt-4 text-[14px] text-soft">© 2026 Enshrinc contributors · MIT</p>
@@ -141,6 +142,7 @@ export function Footer() {
           </ul>
         </div>
       ))}
+      </div>
     </footer>
   )
 }

@@ -1,9 +1,9 @@
-import { motion } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Menu, X } from 'lucide-react'
 import { Logo } from '@/components/brand'
 import { DashboardSlot } from '@/components/dashboard-slot'
-import { APP_URL, DOCS_URL, Rule, VERIFY_URL } from '@/components/frame'
+import { APP_URL, DOCS_URL, Reveal, Rule, VERIFY_URL, Words } from '@/components/frame'
+import { Fluted } from '@/components/glass'
 import { cn } from '@/lib/utils'
 
 const links = [
@@ -50,70 +50,89 @@ export function Nav() {
   )
 }
 
-const ease = [0.22, 1, 0.36, 1] as const
-const rise = (d: number) => ({ initial: { opacity: 0, y: 20, filter: 'blur(8px)' }, animate: { opacity: 1, y: 0, filter: 'blur(0px)' }, transition: { duration: 0.9, delay: d, ease } })
-
 export function Hero() {
   return (
-    <section id="top" className="relative overflow-hidden">
-      <div className="mx-auto flex max-w-[920px] flex-col items-center px-5 pt-20 text-center md:pt-[72px]">
-        <motion.a {...rise(0)} href={VERIFY_URL} target="_blank" rel="noreferrer"
+    <section id="top" className="relative">
+      <div className="relative overflow-hidden">
+      {/* fluted violet glass rising behind the device (Wyper hero) */}
+      <Fluted tone="violet" ribs={24} className="top-auto h-[44%] md:h-[62%]" />
+      <div className="relative mx-auto flex max-w-[920px] flex-col items-center px-5 pt-20 text-center md:pt-[72px]">
+        <Reveal as="a" kind="up" href={VERIFY_URL} target="_blank" rel="noreferrer"
           className="group inline-flex items-center gap-2 rounded-full bg-background px-3.5 py-1 text-[12px] leading-[18px] tracking-[.1px] text-soft shadow-[0_0_0_1px_#e5e5e5] transition-shadow hover:shadow-[0_0_0_1px_#c6b2ff]">
           <span className="relative flex size-1.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-brand opacity-60" /><span className="relative inline-flex size-1.5 rounded-full bg-brand" /></span>
           Live on Solana mainnet · verified build
           <ArrowUpRight className="size-3 opacity-50 transition-transform group-hover:-translate-y-px group-hover:translate-x-px" />
-        </motion.a>
-        <motion.h1 {...rise(0.08)} className="h-display mt-5 text-balance text-[40px] leading-[1.02] text-ink sm:text-[50px] md:text-[60px]">
-          A Solana wallet a quantum computer can't open
-        </motion.h1>
-        <motion.p {...rise(0.16)} className="mt-5 max-w-[520px] text-pretty text-[16px] leading-6 text-soft md:text-[17px] md:leading-[26px]">
-          Your SOL moves only with a post-quantum SHRINCS signature. The key is made from 24 words in your browser, and the on-chain program checks every withdrawal.
-        </motion.p>
-        <motion.div {...rise(0.24)} className="mt-8 flex flex-wrap items-center justify-center gap-3">
+        </Reveal>
+        <Words as="h1" text="A Solana wallet a quantum computer can't open" delay={0.08} className="h-display mt-5 text-balance text-[40px] leading-[1.04] text-ink sm:text-[50px] md:text-[60px]" />
+        <Reveal kind="up" delay={0.45}>
+          <p className="mt-5 max-w-[520px] text-pretty text-[16px] leading-6 text-soft md:text-[17px] md:leading-[26px]">
+            Your SOL moves only with a post-quantum SHRINCS signature. The key is made from 24 words in your browser, and the on-chain program checks every withdrawal.
+          </p>
+        </Reveal>
+        <Reveal kind="up" delay={0.55} className="mt-8 flex flex-wrap items-center justify-center gap-3">
           <a href={APP_URL} className="btn btn-primary">Open app</a>
           <a href={DOCS_URL} className="btn btn-light">Read the guide</a>
-        </motion.div>
+        </Reveal>
       </div>
-      <motion.div
-        initial={{ opacity: 0, y: 60, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 1.2, delay: 0.35, ease }}
-        className="relative mx-auto mt-14 max-w-[960px] px-4 pb-16 md:mt-[52px] md:pb-[88px]"
-      >
-        {/* soft brand glow behind the device, rising from below (brandbook: light comes from the bottom) */}
-        <div aria-hidden className="pointer-events-none absolute inset-x-[8%] bottom-6 top-1/3 rounded-[50%] bg-[radial-gradient(closest-side,rgba(124,66,250,.20),rgba(172,127,251,.08)_55%,transparent)] blur-2xl" />
-        <DashboardSlot variant="wallet" className="relative" />
-      </motion.div>
-      <Rule />
+      <Reveal kind="scale" delay={0.5} className="relative mx-auto mt-14 max-w-[960px] px-4 pb-16 md:mt-[52px] md:pb-[88px]">
+        <DashboardSlot variant="wallet" className="relative shadow-[0_30px_80px_-30px_rgba(48,5,157,.45)]" />
+      </Reveal>
+      </div>
+      <Rule full />
     </section>
   )
 }
 
 const stats = [
-  ['68 KB', 'whole on-chain program'],
-  ['725 B', 'fast SHRINCS signature'],
-  ['57k CU', 'compute per withdrawal'],
-  ['4,096', 'fast signatures per wallet'],
-  ['1 %', 'max fee, written into the program'],
-] as const
+  { n: 68, f: (v: number) => `${v} KB`, l: 'whole on-chain program' },
+  { n: 725, f: (v: number) => `${v} B`, l: 'fast SHRINCS signature' },
+  { n: 57, f: (v: number) => `${v}k CU`, l: 'compute per withdrawal' },
+  { n: 4096, f: (v: number) => v.toLocaleString('en-US'), l: 'fast signatures per wallet' },
+  { n: 1, f: (v: number) => `${v} %`, l: 'max fee, written into the program' },
+]
+
+/** Counts up once, when the number scrolls into view. */
+function CountUp({ to, format }: { to: number; format: (v: number) => string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [v, setV] = useState(to)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    setV(0)
+    const io = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) return
+      io.disconnect()
+      const t0 = performance.now(), dur = 1400
+      const tick = (t: number) => {
+        const k = Math.min(1, (t - t0) / dur)
+        setV(Math.round(to * (1 - Math.pow(1 - k, 4))))
+        if (k < 1) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [to])
+  return <span ref={ref} className="tabular-nums">{format(v)}</span>
+}
 
 export function Proof() {
   return (
     <section>
-      <div className="px-5 py-9 text-center text-[16px] leading-6 text-soft">
+      <Reveal kind="up" className="px-5 py-9 text-center text-[16px] leading-6 text-soft">
         Open source, MIT, reproducible build checked by{' '}
         <a href={VERIFY_URL} target="_blank" rel="noreferrer" className="text-ink underline decoration-line underline-offset-4 hover:decoration-brand">OtterSec</a>
-      </div>
-      <Rule ticks={false} />
+      </Reveal>
+      <Rule marks={[20, 40, 60, 80]} />
       <div className="grid grid-cols-2 md:grid-cols-5">
-        {stats.map(([v, l], i) => (
-          <div key={v} className={cn('group relative flex flex-col items-center justify-center gap-1 px-3 py-8 text-center', i > 0 && 'md:border-l md:border-line', i % 2 === 1 && 'border-l border-line md:border-l', i >= 2 && 'border-t border-line md:border-t-0', i === 4 && 'col-span-2 md:col-span-1')}>
-            <span className="h-display text-[26px] leading-8 text-ink transition-colors duration-300 group-hover:text-brand">{v}</span>
-            <span className="text-[13px] leading-5 text-muted-foreground">{l}</span>
-          </div>
+        {stats.map((s, i) => (
+          <Reveal key={s.l} kind="clip" delay={i * 0.08} className={cn('group relative flex flex-col items-center justify-center gap-1 px-3 py-8 text-center', i > 0 && 'md:border-l md:border-line', i % 2 === 1 && 'border-l border-line md:border-l', i >= 2 && 'border-t border-line md:border-t-0', i === 4 && 'col-span-2 md:col-span-1')}>
+            <span className="h-display text-[26px] leading-8 text-ink transition-colors duration-300 group-hover:text-brand"><CountUp to={s.n} format={s.f} /></span>
+            <span className="text-[13px] leading-5 text-muted-foreground">{s.l}</span>
+          </Reveal>
         ))}
       </div>
-      <Rule />
+      <Rule full marks={[20, 40, 60, 80]} />
     </section>
   )
 }

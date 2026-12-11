@@ -4,7 +4,8 @@
  * slots, one violet accent).
  * World axes: x → right-down, y → left-down, z → up.
  */
-import type { ReactNode, SVGProps } from 'react'
+import { Children, isValidElement, type CSSProperties, type ReactNode, type SVGProps } from 'react'
+import { useInViewOnce } from '@/lib/inview'
 
 const C = Math.cos(Math.PI / 6)
 export const P = (x: number, y: number, z = 0): [number, number] => [(x - y) * C, (x + y) * 0.5 - z]
@@ -65,9 +66,15 @@ export function Line3({ a, b, stroke = STROKE_SOFT, sw = 1.2, dash, className }:
 }
 
 export function Svg({ vb, className, children }: { vb: string; className?: string; children: ReactNode }) {
+  const ref = useInViewOnce<SVGSVGElement>()
+  let n = 0
+  const kids = Children.map(children, c => {
+    if (!isValidElement(c) || c.type === 'defs') return c
+    return <g style={{ '--n': n++ } as CSSProperties}>{c}</g>
+  })
   return (
-    <svg viewBox={vb} className={className} fill="none" aria-hidden xmlns="http://www.w3.org/2000/svg">
-      {children}
+    <svg ref={ref} viewBox={vb} className={['iso', className].filter(Boolean).join(' ')} fill="none" aria-hidden xmlns="http://www.w3.org/2000/svg">
+      {kids}
     </svg>
   )
 }
