@@ -20,7 +20,8 @@ interface Chain {
   adminKey: string | null; programId: string;
 }
 interface Alert { id: number; key: string; level: "warn" | "critical"; message: string; opened_at: string; resolved_at?: string | null; notified: boolean }
-interface Overview { settings: Settings; chain: Chain; alerts: Alert[]; features: string[]; telegramFromEnv: boolean }
+interface LendStats { open: number; total: number; equityLamports: string; paidLamports: string; traders: number }
+interface Overview { settings: Settings; chain: Chain; alerts: Alert[]; features: string[]; telegramFromEnv: boolean; lend: LendStats | null }
 
 const TABS = [
   ["overview", "Обзор"], ["token", "Токен и тиры"], ["relayer", "Релеер и маршруты"], ["features", "Скрытые обновления"],
@@ -117,7 +118,7 @@ function Shell({ preview, onOut }: { preview: string | null; onOut(): void }) {
             {tab === "overview" && <OverviewTab ov={ov} reload={load} setToast={setToast} />}
             {tab === "token" && <TokenTab s={ov.settings} save={save} />}
             {tab === "relayer" && <RelayerTab ov={ov} save={save} />}
-            {tab === "features" && <FeaturesTab s={ov.settings} save={save} preview={preview} />}
+            {tab === "features" && <FeaturesTab s={ov.settings} save={save} preview={preview} lend={ov.lend} />}
             {tab === "users" && <UsersTab s={ov.settings} setToast={setToast} />}
             {tab === "monitor" && <MonitorTab />}
             {tab === "alerts" && <AlertsTab ov={ov} save={save} setToast={setToast} />}
@@ -350,7 +351,7 @@ function RelayerTab({ ov, save }: { ov: Overview; save: Save }) {
 }
 
 // ---------------- hidden updates ----------------
-function FeaturesTab({ s, save, preview }: { s: Settings; save: Save; preview: string | null }) {
+function FeaturesTab({ s, save, preview, lend }: { s: Settings; save: Save; preview: string | null; lend: LendStats | null }) {
   const [buyback, setBuyback] = useState(String(s.launch.buybackPct));
   const openPreview = () => { if (preview) localStorage.setItem(PREVIEW_KEY, preview); window.open("/", "_blank", "noopener"); };
   return (
@@ -373,6 +374,13 @@ function FeaturesTab({ s, save, preview }: { s: Settings; save: Save; preview: s
               <Num label="Доля creator fees на выкуп и сжигание $ENSHRINC" suffix="%" value={buyback} onChange={setBuyback} hint="0–50 (потолок в программе). Пишется ончейн; дев не платит больше доли, действовавшей при его запуске. Пока CA пустой, SOL копится в PDA выкупа." />
               <SaveBar dirty={buyback !== String(s.launch.buybackPct)} onSave={() => save("launch", { buybackPct: int(buyback) })} />
             </div>
+          )}
+          {f === "lend" && lend && (
+            <p className="muted small top-gap" data-testid="lend-stats">
+              Мандатов открыто: <b>{lend.open}</b> (всего {lend.total}) · в них сейчас <b>{(Number(lend.equityLamports) / 1e9).toFixed(3)} SOL</b> ·
+              выплачено трейдерам {(Number(lend.paidLamports) / 1e9).toFixed(3)} SOL · трейдеров на витрине: {lend.traders}.
+              Создавать мандаты могут тиры с отметкой «Lend your bag» во вкладке «Токен и тиры». Мандаты с истёкшим сроком закрываются сами, даже если функция выключена.
+            </p>
           )}
         </Card>
       ))}

@@ -113,11 +113,15 @@ export async function registerAdmin(app: FastifyInstance, c: Ctx, opts: { static
     });
 
     r.get("/overview", H, async () => {
-      const [s, chain, alerts] = await Promise.all([
+      const [s, chain, alerts, lend] = await Promise.all([
         c.settings.get(), chainStatus(c),
         c.db.query("SELECT id, key, level, message, opened_at, notified FROM alerts WHERE resolved_at IS NULL ORDER BY id DESC").then((x) => x.rows),
+        // Lend your bag: open mandates, SOL in them (last snapshot), paid to traders, public traders
+        c.db.query(`SELECT COUNT(*) FILTER (WHERE closed_at IS NULL) AS open, COUNT(*) AS total, COALESCE(SUM(last_equity) FILTER (WHERE closed_at IS NULL), 0) AS equity,
+                      COALESCE(SUM(last_paid), 0) AS paid, (SELECT COUNT(*) FROM trader_profiles WHERE public) AS traders FROM mandates`).then((x) => x.rows[0]).catch(() => null),
       ]);
-      return { settings: masked(s), chain, alerts, features: FEATURES, telegramFromEnv: !!c.env.telegramBotToken };
+      const lendStats = lend ? { open: Number(lend.open), total: Number(lend.total), equityLamports: String(lend.equity), paidLamports: String(lend.paid), traders: Number(lend.traders) } : null;
+      return { settings: masked(s), chain, alerts, features: FEATURES, telegramFromEnv: !!c.env.telegramBotToken, lend: lendStats };
     });
 
     r.post("/settings/:key", H, async (req) => {
