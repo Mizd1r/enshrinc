@@ -879,3 +879,161 @@ test("orders API: trusting a key seals it (no plaintext reaches the DB); refused
     assert.deepEqual(Buffer.from(Orders.openSeed(Orders.masterKey(process.env.ORDERS_MASTER_KEY)!, vault, r.key, { iv: row[3], ct: row[4] })), Buffer.from(kp.secretKey.slice(0, 32)));
   } finally { if (prev === undefined) delete process.env.ORDERS_MASTER_KEY; else process.env.ORDERS_MASTER_KEY = prev; }
 });
+
+// ---------------- Quantum Exposure Scanner ----------------
+import * as Scan from "../src/scan.ts";
+
+const WALLET = "HSuSvbmU1YwhAi425n625s4dtKdvKCEgaNaoNKGspsVN"; // on curve
+const T0 = 1_797_000_000;
+/** Fake RPC: `sigs` signatures newest first (blockTime descending), `signers` = which of the newest are signed by the address. */
+function scanRpc(o: { sigs?: number; signedOf?: [number, number]; owner?: string; executable?: boolean; lamports?: number; das?: "fail" | number; gtfa?: "fail"; firstTime?: number } = {}) {
+  const calls: string[] = [];
+  const total = o.sigs ?? 0;
+  const rpc: Scan.Rpc = async (method, params: any) => {
+    calls.push(method);
+    if (method === "getAccountInfo") return { value: o.lamports === undefined && !o.owner ? null : { lamports: o.lamports ?? 0, owner: o.owner ?? "11111111111111111111111111111111", executable: !!o.executable } };
+    if (method === "searchAssets") {
+      if (o.das === "fail") throw new Error("no DAS");
+      return { nativeBalance: { lamports: o.lamports ?? 0, total_price: ((o.lamports ?? 0) / 1e9) * 100 }, items: [{ token_info: { price_info: { total_price: o.das ?? 0 } } }, { token_info: {} }] };
+    }
+    if (method === "getSignaturesForAddress") {
+      const before = params[1].before ? Number(params[1].before) : 0;
+      const n = Math.max(0, Math.min(1000, total - before));
+      return Array.from({ length: n }, (_, i) => ({ signature: String(before + i + 1), blockTime: T0 - (before + i) * 60 }));
+    }
+    if (method === "getTransactionsForAddress") {
+      if (o.gtfa === "fail") throw new Error("method not found");
+      if (params[1].sortOrder === "asc") return { data: [{ blockTime: o.firstTime ?? T0 - 999 * 86_400 }] };
+      const [signed, of] = o.signedOf ?? [0, Math.min(total, 50)];
+      return { data: Array.from({ length: of }, (_, i) => ({ transaction: { message: { header: { numRequiredSignatures: 2 }, accountKeys: i < signed ? [pk().toBase58(), WALLET] : [pk().toBase58(), pk().toBase58(), WALLET] } } })) };
+    }
+    throw new Error(`unexpected ${method}`);
+  };
+  return { rpc, calls };
+}
+const deps = (rpc: Scan.Rpc, kv = memoryKV()) => ({ kv, rpc, programId: PID, solPrice: async () => 100, now: () => T0 });
+
+test("scanner: small wallet — exact history, signed count from the sample, value from DAS", async () => {
+  const { rpc } = scanRpc({ sigs: 30, signedOf: [12, 30], lamports: 2e9, das: 50 });
+  const f = await Scan.collect(rpc, WALLET, { programId: PID, solPrice: async () => 100 });
+  assert.equal(f.kind, "wallet");
+  assert.equal(f.txCount, 30);
+  assert.equal(f.txCountCapped, false);
+  assert.equal(f.firstSeen, T0 - 29 * 60);
+  assert.equal(f.usd, 250); // 2 SOL × $100 + $50 tokens
+  const r = Scan.score(f, T0 + 10 * 86_400);
+  assert.equal(r.signed, 12);
+  assert.equal(r.signedExact, true);
+  assert.equal(r.daysPublic, 10);
+  assert.equal(r.factors.find((x) => x.id === "key")!.points, 40);
+  assert.equal(r.score, r.factors.reduce((a, x) => a + x.points, 0));
+});
+
+test("scanner: big wallet — count capped at 5,000, first tx from Helius, signatures extrapolated", async () => {
+  const { rpc, calls } = scanRpc({ sigs: 12_345, signedOf: [25, 50], firstTime: T0 - 800 * 86_400 });
+  const r = Scan.score(await Scan.collect(rpc, WALLET, { programId: PID, solPrice: async () => 100 }), T0);
+  assert.equal(r.txCount, 5000);
+  assert.equal(r.txCountCapped, true);
+  assert.equal(calls.filter((m) => m === "getSignaturesForAddress").length, Scan.SCAN.sigPages);
+  assert.equal(r.daysPublic, 800);
+  assert.equal(r.signed, 2500);
+  assert.equal(r.signedExact, false);
+  assert.equal(r.factors.find((x) => x.id === "age")!.points, 15);
+});
+
+test("scanner: without Helius extras it still answers (SOL × price, no signature sample)", async () => {
+  const { rpc } = scanRpc({ sigs: 1500, lamports: 3e9, das: "fail", gtfa: "fail" });
+  const r = Scan.score(await Scan.collect(rpc, WALLET, { programId: PID, solPrice: async () => 10 }), T0);
+  assert.equal(r.usd, 30);
+  assert.equal(r.txCount, 1500);
+  assert.equal(r.sampled, 0);
+  assert.equal(r.signed, 0);
+  assert.equal(r.firstSeen, T0 - 1499 * 60);
+});
+
+test("scanner: PDAs and Enshrinc vaults have no private key — score 0; programs detected", async () => {
+  const vault = PublicKey.findProgramAddressSync([Buffer.from("vault"), pk().toBuffer()], new PublicKey(PID))[0].toBase58();
+  let f = await Scan.collect(scanRpc({ sigs: 3, owner: PID, lamports: 1e9 }).rpc, vault, { programId: PID, solPrice: async () => 100 });
+  assert.equal(f.kind, "enshrinc_vault");
+  let r = Scan.score(f, T0);
+  assert.equal(r.score, 0);
+  assert.equal(r.level, "none");
+  assert.match(Scan.headline(r), /SHRINCS/);
+  f = await Scan.collect(scanRpc({ sigs: 3, owner: pk().toBase58(), lamports: 1 }).rpc, vault, { programId: PID, solPrice: async () => 100 });
+  assert.equal(f.kind, "pda");
+  f = await Scan.collect(scanRpc({ sigs: 3, owner: pk().toBase58(), executable: true, lamports: 1 }).rpc, PID, { programId: PID, solPrice: async () => 100 });
+  assert.equal(f.kind, "program");
+});
+
+test("scanner: score bounds and levels", () => {
+  const f = (o: Partial<Scan.Facts>): Scan.Facts => ({ address: WALLET, kind: "wallet", onCurve: true, usd: 0, sol: 0, firstSeen: null, txCount: 0, txCountCapped: false, sampled: 0, signedInSample: 0, ...o });
+  const unused = Scan.score(f({}), T0);
+  assert.equal(unused.score, 20);
+  assert.equal(unused.level, "low");
+  assert.equal(Scan.headline(unused), "This public key has not been used on-chain yet");
+  const whale = Scan.score(f({ usd: 1e9, firstSeen: T0 - 5000 * 86_400, txCount: 5000, txCountCapped: true, sampled: 50, signedInSample: 50 }), T0);
+  assert.equal(whale.score, 100);
+  assert.equal(whale.level, "very_high");
+  for (const usd of [0, 1, 100, 1e4, 1e6, null]) {
+    const r = Scan.score(f({ usd, txCount: 10, sampled: 10, signedInSample: 10, firstSeen: T0 - 100 * 86_400 }), T0);
+    assert.ok(r.score >= 40 && r.score <= 100 && Number.isInteger(r.score), `usd=${usd}`);
+  }
+  assert.ok(Scan.score(f({ usd: 1e6, txCount: 1 }), T0).score > Scan.score(f({ usd: 1e3, txCount: 1 }), T0).score);
+});
+
+test("scanner: reports are cached, concurrent scans share one RPC run, bad addresses refused", async () => {
+  const { rpc, calls } = scanRpc({ sigs: 5, lamports: 1e9 });
+  const d = deps(rpc);
+  const [a, b] = await Promise.all([Scan.scan(d, WALLET), Scan.scan(d, WALLET)]);
+  assert.deepEqual(a, b);
+  const n = calls.length;
+  await Scan.scan(d, WALLET);
+  assert.equal(calls.length, n, "second scan served from cache");
+  await assert.rejects(Scan.scan(d, "not-an-address"), (e: any) => e.status === 400);
+});
+
+test("scanner: daily fresh-scan budget protects the RPC; RPC failure is a readable 502", async () => {
+  const kv = memoryKV();
+  await kv.incrBy(`scan:budget:${new Date().toISOString().slice(0, 10)}`, Scan.SCAN.dailyFreshScans, 3600);
+  await assert.rejects(Scan.scan(deps(scanRpc({ sigs: 1 }).rpc, kv), WALLET), (e: any) => e.status === 429);
+  const broken: Scan.Rpc = async () => { throw new Error("ECONNRESET"); };
+  await assert.rejects(Scan.scan(deps(broken), pk().toBase58()), (e: any) => e.status === 502 && !/ECONNRESET/.test(e.message));
+});
+
+test("scanner: share card is a 1200×630 PNG; text is escaped; no dated predictions", async () => {
+  const r = Scan.score({ address: WALLET, kind: "wallet", onCurve: true, usd: 48_213, sol: 1, firstSeen: T0 - 512 * 86_400, txCount: 40, txCountCapped: false, sampled: 40, signedInSample: 31 }, T0);
+  const svg = Scan.cardSvg(r);
+  assert.match(svg, /\$48\.2K/);
+  assert.match(svg, /512 days/);
+  assert.doesNotMatch(svg, /20[2-9]\d/); // no years on the card
+  const png = await Scan.cardPng(r);
+  assert.deepEqual([...png.subarray(1, 4)].map((x) => String.fromCharCode(x)).join(""), "PNG");
+  assert.equal(png.readUInt32BE(16), 1200);
+  assert.equal(png.readUInt32BE(20), 630);
+  assert.equal(Scan.usdText(null), "n/a");
+  assert.equal(Scan.usdText(0.4), "<$1");
+  assert.equal(Scan.usdText(2_500_000), "$2.50M");
+});
+
+test("scanner: link-preview page carries the report's OG card; plain shell while hidden", async () => {
+  const { mkdtemp, writeFile } = await import("node:fs/promises");
+  const dir = await mkdtemp((await import("node:os")).tmpdir() + "/scan-");
+  const index = `${dir}/index.html`;
+  await writeFile(index, `<html><head><title>Enshrinc</title><meta property="og:title" content="old"></head><body></body></html>`);
+  const c: any = { env: { webIndexPath: index, appUrl: "https://app.enshrinc.com", publicApiUrl: "https://api.enshrinc.com" } };
+  const r = Scan.score({ address: WALLET, kind: "wallet", onCurve: true, usd: 10, sol: 0.1, firstSeen: T0 - 86_400, txCount: 2, txCountCapped: false, sampled: 2, signedInSample: 1 }, T0);
+  const html = await Scan.scanPageHtml(c, WALLET, true, r);
+  assert.match(html, new RegExp(`og:image" content="https://api.enshrinc.com/v1/scan/${WALLET}/card.png\\?v=${T0}"`));
+  assert.match(html, /twitter:card" content="summary_large_image"/);
+  assert.match(html, /<title>Quantum exposure \d+\/100/);
+  assert.doesNotMatch(html, /content="old"/);
+  assert.equal(await Scan.scanPageHtml(c, WALLET, false, r), await (await import("node:fs/promises")).readFile(index, "utf8"));
+  assert.match(await Scan.scanPageHtml(c, null, true, null), /twitter:card" content="summary"/);
+});
+
+test("scanner: hidden update is off by default and the flag validates", async () => {
+  assert.equal(DEFAULTS.features.scanner, "off");
+  const s = new SettingsStore({ query: async () => { throw new Error("db touched"); } } as any);
+  await assert.rejects(s.set("features", { ...DEFAULTS.features, scanner: "public" as any }), /off \| admin \| on/);
+  await assert.rejects(s.set("features", { ...DEFAULTS.features, scanner: "admin" }), /db touched/);
+});

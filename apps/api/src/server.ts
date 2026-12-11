@@ -19,6 +19,7 @@ import * as L from "./launch.ts";
 import * as Lend from "./lend.ts";
 import * as St from "./stealth.ts";
 import * as Ord from "./orders.ts";
+import * as Sc from "./scan.ts";
 import { requireFeature } from "./admin.ts";
 import { tokenChart, CHART_RANGES, type ChartRange } from "./chart.ts";
 import { WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
@@ -384,6 +385,43 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
     const html = await L.coinPageHtml(c, String((req.params as any).mint), visible);
     return reply.header("cache-control", "public, max-age=60").type("text/html; charset=utf-8").send(html);
   });
+
+  // ---------------- Quantum Exposure Scanner (hidden update, public, no login) ----------------
+  const scanDeps = Sc.scanDeps(c);
+  const scanParam = strict({ address: b58("any Solana address") }, ["address"]);
+  const scanLimit = { rateLimit: { max: Sc.SCAN.perIpPerMinute, timeWindow: 60_000 } };
+  app.get("/v1/scan/:address", {
+    config: scanLimit,
+    schema: { hide: true, tags: ["public"], summary: "Quantum exposure report for any address", params: scanParam, response: { 200: obj({}, [], { additionalProperties: true }), ...errors } },
+  }, async (req, reply) => {
+    await requireFeature(c, req, "scanner");
+    const r = await Sc.scan(scanDeps, (req.params as any).address);
+    reply.header("cache-control", "public, max-age=60");
+    return { ...r, headline: Sc.headline(r) };
+  });
+  app.get("/v1/scan/:address/card.png", {
+    config: { rateLimit: { max: 60, timeWindow: 60_000 } }, schema: { hide: true, params: scanParam },
+  }, async (req, reply) => {
+    await requireFeature(c, req, "scanner");
+    const r = await Sc.scan(scanDeps, (req.params as any).address);
+    const k = `scan:png:${r.address}:${r.scannedAt}`;
+    const hit = await c.kv.get(k);
+    const png = hit ? Buffer.from(hit, "base64") : await Sc.cardPng(r);
+    if (!hit) await c.kv.set(k, png.toString("base64"), Sc.SCAN.cacheSec);
+    return reply.header("cache-control", "public, max-age=900").type("image/png").send(png);
+  });
+  // Link previews for X: nginx sends app.enshrinc.com/scan[/<address>] here; the SPA's index.html with OG tags.
+  const scanPage = async (req: FastifyRequest, reply: any) => {
+    const visible = await requireFeature(c, req, "scanner").then(() => true, () => false);
+    const raw = (req.params as any)?.address as string | undefined;
+    let address: string | null = null;
+    try { if (raw) address = new PublicKey(raw).toBase58(); } catch { /* bad address: page without a report */ }
+    const report = visible && address ? await Sc.scan(scanDeps, address).catch(() => null) : null;
+    const html = await Sc.scanPageHtml(c, address, visible, report);
+    return reply.header("cache-control", "public, max-age=60").type("text/html; charset=utf-8").send(html);
+  };
+  app.get("/scan", { config: scanLimit, schema: { hide: true } }, scanPage);
+  app.get("/scan/:address", { config: scanLimit, schema: { hide: true } }, scanPage);
 
   // ---------------- Lend your bag (hidden update) ----------------
   // Hidden from the OpenAPI spec; every route 404s unless switched on (or admin-only with a preview token).

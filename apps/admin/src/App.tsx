@@ -10,7 +10,7 @@ interface Settings {
   token: { ca: string | null; symbol: string }; beta: { defaultTier: string }; tiers: Tier[];
   relayer: { dailyBudgetLamports: number; perUserDailyTx: number; perSessionDailyTx: number; perIpPerMinute: number; vaultCreatesPerUserPerDay: number; priorityMicroLamports: number; lowBalanceAlertLamports: number; jitoTipLamports: number };
   routes: { jupiter: boolean; pumpfun: boolean; pumpswap: boolean }; pause: { trading: boolean; deposits: boolean };
-  features: { launch: Flag; lend: Flag; stealth: Flag; orders: Flag }; swap: { maxQuoteAgeSec: number; maxPriceImpactPct: number }; launch: { buybackPct: number };
+  features: { launch: Flag; lend: Flag; stealth: Flag; orders: Flag; scanner: Flag }; swap: { maxQuoteAgeSec: number; maxPriceImpactPct: number }; launch: { buybackPct: number };
   alerts: { telegramBotToken: string; telegramChatId: string; webhookUrl: string; errorsPer10Min: number; txFailuresPer10Min: number };
 }
 interface Chain {
@@ -33,6 +33,7 @@ const FEATURE_INFO: Record<string, [string, string]> = {
   lend: ["Lend your bag", "Маркетплейс трейдеров: владелец отдаёт сессионный ключ трейдеру с долей от прибыли."],
   stealth: ["Stealth", "Сделки с ротируемых под-кошельков, чтобы трейдера было труднее отследить."],
   orders: ["Limit / TP / SL", "Отложенные ордера: limit buy, take-profit, stop-loss, trailing stop. Исполняет релеер сессионным ключом, который пользователь доверил серверу."],
+  scanner: ["Quantum Exposure Scanner", "Публичная страница app.enshrinc.com/scan без логина: отчёт по любому адресу Solana, score, карточка для X."],
 };
 const FLAG_LABEL: Record<Flag, string> = { off: "Выключено", admin: "Только админ", on: "Для всех" };
 
@@ -359,7 +360,7 @@ function FeaturesTab({ s, save, preview, lend }: { s: Settings; save: Save; prev
     <div className="page">
       <h1>Скрытые обновления</h1>
       <p className="muted">Выключенное обновление не видно нигде: ни в интерфейсе, ни в API. «Только админ» — видно только в браузере, где вы открыли приложение кнопкой ниже (пока вы залогинены здесь).</p>
-      {(["launch", "lend", "stealth", "orders"] as const).map((f) => (
+      {(["launch", "lend", "stealth", "orders", "scanner"] as const).map((f) => (
         <Card key={f} title={FEATURE_INFO[f][0]}>
           <p className="muted small">{FEATURE_INFO[f][1]}</p>
           <div className="seg" role="radiogroup" aria-label={FEATURE_INFO[f][0]}>

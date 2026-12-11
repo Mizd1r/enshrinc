@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { RiRefreshLine } from "@remixicon/react";
 import { api, errorText, type Config, type Me } from "./lib/api.ts";
 import { useAccount } from "./lib/account.tsx";
-import { coinMint, wantsLogin, replace } from "./lib/router.ts";
+import { coinMint, scanPath, wantsLogin, replace } from "./lib/router.ts";
 import { isDesk, mandatePath } from "./lib/lend.ts";
 import { signer } from "./lib/signer.ts";
 import { Splash } from "./ui/frame.tsx";
@@ -11,6 +11,7 @@ import { Login, hasSession } from "./screens/login.tsx";
 const Gate = lazy(() => import("./ui/gate.tsx"));
 const Coin = lazy(() => import("./screens/coin.tsx"));
 const Desk = lazy(() => import("./screens/desk.tsx"));
+const Scan = lazy(() => import("./screens/scan.tsx"));
 
 export default function App() {
   const acc = useAccount();
@@ -42,6 +43,12 @@ export default function App() {
   if (coin && !err) {
     if (!cfg) return <Splash />;
     if (cfg.features.launch) return <Suspense fallback={<Splash />}><Coin mint={coin} cfg={cfg} /></Suspense>;
+  }
+  // Quantum Exposure Scanner: public, no login (only while the update is visible)
+  const scanAddr = scanPath();
+  if (scanAddr !== null && !err) {
+    if (!cfg) return <Splash />;
+    if (cfg.features.scanner) return <Suspense fallback={<Splash />}><Scan initial={scanAddr} network={cfg.network} /></Suspense>;
   }
   // Lend your bag: trader desk and mandate pages need a login but no Enshrinc wallet (only while the update is visible)
   const mandate = mandatePath();

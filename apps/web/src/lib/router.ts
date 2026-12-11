@@ -4,6 +4,8 @@ export type Route = "/" | "/trade" | "/keys" | "/history" | "/tier" | "/security
 const ROUTES: Route[] = ["/", "/trade", "/keys", "/history", "/tier", "/security", "/launch", "/lend", "/stealth"];
 /** Public coin page of Enshrinc Launch: /c/<mint> (no login). */
 export const coinMint = () => /^\/c\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.exec(location.pathname)?.[1] ?? null;
+/** Public Quantum Exposure Scanner: /scan or /scan/<address> (no login). null = not a scanner URL; "" = no address. */
+export const scanPath = () => { const m = /^\/scan(?:\/([1-9A-HJ-NP-Za-km-z]{32,44}))?\/?$/.exec(location.pathname); return m ? m[1] ?? "" : null; };
 /** "Open app" on the landing page links to /login (or ?login=1): the Privy window opens at once. */
 export const wantsLogin = () => location.pathname.replace(/\/$/, "") === "/login" || new URLSearchParams(location.search).has("login");
 const cur = (): Route => {

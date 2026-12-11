@@ -119,6 +119,16 @@ const q = (o: Record<string, string | number | undefined>) => {
   return s ? `?${s}` : "";
 };
 
+/** Quantum Exposure Scanner report (hidden update, public). */
+export interface ScanReport {
+  address: string; kind: "wallet" | "enshrinc_vault" | "program" | "pda"; onCurve: boolean;
+  usd: number | null; sol: number; firstSeen: number | null; daysPublic: number | null;
+  txCount: number; txCountCapped: boolean; sampled: number; signedInSample: number; signed: number; signedExact: boolean;
+  score: number; level: "none" | "low" | "moderate" | "high" | "very_high";
+  factors: { id: "key" | "value" | "age" | "activity"; points: number; max: number }[];
+  scannedAt: number; headline: string;
+}
+
 export const api = {
   config: () => call<Config>("GET", "/v1/config", undefined, { auth: false }),
   me: (fresh = false) => call<Me>("GET", `/v1/me${fresh ? "?fresh=1" : ""}`),
@@ -146,6 +156,7 @@ export const api = {
   launchClaim: (vault: string) => call<{ signature: string; lamports: string }>("POST", "/v1/launch/claim", { vault }),
   myLaunches: (vault: string) => call<{ claimableLamports: string; items: MyLaunch[] }>("GET", `/v1/vaults/${vault}/launches`),
   publicLaunch: (mint: string) => call<PublicLaunch>("GET", `/v1/launch/${mint}`, undefined, { auth: false }),
+  scan: (address: string, signal?: AbortSignal) => call<ScanReport>("GET", `/v1/scan/${address}`, undefined, { auth: false, signal }),
   tokenSend: (signedTx: string) => call<{ signature: string }>("POST", "/v1/token/send", { signedTx }),
   stealth: {
     status: (vault: string) => call<StealthStatus>("GET", `/v1/stealth/${vault}`),

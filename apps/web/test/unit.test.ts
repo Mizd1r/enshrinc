@@ -183,3 +183,32 @@ describe("Stealth switch check", () => {
     expect(() => checkStealthSet(msgB64([P.stealthSet(guardian, vault, true), P.revokeSessionGuardian(guardian, vault, Keypair.generate().publicKey, relayer)]), o)).toThrow(/single Stealth switch/);
   });
 });
+
+describe("quantum exposure scanner", async () => {
+  const { shareText, usd } = await import("../src/lib/scan.ts");
+  const { scanPath } = await import("../src/lib/router.ts");
+  const A = "HSuSvbmU1YwhAi425n625s4dtKdvKCEgaNaoNKGspsVN";
+  const base = { address: A, kind: "wallet", onCurve: true, usd: 10, sol: 1, firstSeen: 1, daysPublic: 512, txCount: 3, txCountCapped: false, sampled: 3, signedInSample: 2, signed: 2, signedExact: true, score: 61, level: "high", factors: [], scannedAt: 1, headline: "" } as const;
+  it("parses /scan and /scan/<address>, ignores the rest", () => {
+    const at = (p: string) => { (globalThis as any).location = { pathname: p }; return scanPath(); };
+    expect(at("/scan")).toBe("");
+    expect(at("/scan/")).toBe("");
+    expect(at(`/scan/${A}`)).toBe(A);
+    expect(at("/scan/0OIl")).toBe(null);
+    expect(at("/scanner")).toBe(null);
+    expect(at("/")).toBe(null);
+  });
+  it("share text states numbers, no dates or threats", () => {
+    const t = shareText({ ...base });
+    expect(t).toContain("512 days");
+    expect(t).toContain("61/100");
+    expect(t).not.toMatch(/20\d\d|hack|steal|drain/i);
+    expect(shareText({ ...base, onCurve: false, kind: "enshrinc_vault", score: 0, level: "none" })).toContain("no ed25519 private key");
+  });
+  it("formats value", () => {
+    expect(usd(null)).toBe("n/a");
+    expect(usd(0.2)).toBe("<$1");
+    expect(usd(1234.5)).toBe("$1,234.50");
+    expect(usd(48_213.7)).toBe("$48,214");
+  });
+});
