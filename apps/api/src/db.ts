@@ -110,6 +110,29 @@ const MIGRATIONS: string[] = [
      created_at TIMESTAMPTZ NOT NULL DEFAULT now());
    CREATE INDEX launches_vault ON launches(vault, created_at DESC);
    CREATE TABLE launch_buybacks (signature TEXT PRIMARY KEY, lamports NUMERIC NOT NULL, tokens NUMERIC NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());`,
+  // Lend your bag: trader profiles, owner->trader requests, mandates (on-chain accounts we follow), equity snapshots
+  `CREATE TABLE trader_profiles (
+     user_id BIGINT PRIMARY KEY REFERENCES users(id), handle TEXT UNIQUE NOT NULL, bio TEXT NOT NULL DEFAULT '', payout TEXT NOT NULL,
+     public BOOLEAN NOT NULL DEFAULT false, accepting BOOLEAN NOT NULL DEFAULT false,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+   CREATE TABLE lend_requests (
+     id UUID PRIMARY KEY, owner_user_id BIGINT NOT NULL REFERENCES users(id), vault TEXT NOT NULL, trader_user_id BIGINT NOT NULL REFERENCES users(id),
+     amount NUMERIC NOT NULL, share_bps INT NOT NULL, rules JSONB NOT NULL, note TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL,              -- pending | accepted | declined | cancelled | funded
+     trader_key TEXT, mandate TEXT,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+   CREATE INDEX lend_requests_owner ON lend_requests(owner_user_id, created_at DESC);
+   CREATE INDEX lend_requests_trader ON lend_requests(trader_user_id, created_at DESC);
+   CREATE TABLE mandates (
+     address TEXT PRIMARY KEY, vault TEXT NOT NULL, owner_user_id BIGINT NOT NULL REFERENCES users(id), trader_user_id BIGINT REFERENCES users(id),
+     trader_key TEXT NOT NULL, payout TEXT NOT NULL, share_bps INT NOT NULL, deposit NUMERIC NOT NULL, rules JSONB NOT NULL, request_id UUID,
+     created_sig TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), closed_at TIMESTAMPTZ,
+     last_equity NUMERIC NOT NULL DEFAULT 0,  -- liquidation-value equity at the last snapshot (final at close)
+     last_paid NUMERIC NOT NULL DEFAULT 0, volume NUMERIC NOT NULL DEFAULT 0, trades INT NOT NULL DEFAULT 0, max_dd_bps INT NOT NULL DEFAULT 0,
+     index_cursor TEXT);
+   CREATE INDEX mandates_owner ON mandates(owner_user_id);
+   CREATE INDEX mandates_trader ON mandates(trader_user_id);
+   CREATE TABLE mandate_snapshots (mandate TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT now(), equity NUMERIC NOT NULL, paid NUMERIC NOT NULL, PRIMARY KEY (mandate, at));`,
 ];
 
 export async function connectDb(url: string): Promise<Db> {

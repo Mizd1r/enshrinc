@@ -16,6 +16,7 @@ import * as V from "./vaults.ts";
 import * as A from "./actions.ts";
 import * as W from "./swap.ts";
 import * as L from "./launch.ts";
+import * as Lend from "./lend.ts";
 import { requireFeature } from "./admin.ts";
 import { tokenChart, CHART_RANGES, type ChartRange } from "./chart.ts";
 import { WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
@@ -375,6 +376,70 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
     const html = await L.coinPageHtml(c, String((req.params as any).mint), visible);
     return reply.header("cache-control", "public, max-age=60").type("text/html; charset=utf-8").send(html);
   });
+
+  // ---------------- Lend your bag (hidden update) ----------------
+  // Hidden from the OpenAPI spec; every route 404s unless switched on (or admin-only with a preview token).
+  const lendOn = (req: FastifyRequest) => requireFeature(c, req, "lend");
+  const mParam = strict({ address: b58("mandate address") }, ["address"]);
+  const any = obj({}, [], { additionalProperties: true });
+  const H = (summary: string, extra: Record<string, unknown> = {}) => ({ hide: true, tags: ["lend"], summary, response: { 200: any, ...errors }, ...extra });
+  const LendRules = (Action as any).oneOf[2].properties.rules;
+
+  app.get("/v1/lend/traders", { onRequest: lendOn, schema: H("Showcase: traders with a public profile and their on-chain results", { querystring: strict({ sort: str("", { enum: ["pnl", "volume", "drawdown"] }) }, []) }) },
+    async (req) => Lend.traders(c, req.query as any));
+  app.get("/v1/lend/traders/:handle", { onRequest: lendOn, schema: H("Trader profile and their mandates", { params: strict({ handle: str() }, ["handle"]) }) },
+    async (req) => Lend.trader(c, (req.params as any).handle));
+  app.get("/v1/lend/profile", { onRequest: lendOn, schema: H("Your trader profile", { security: sec }) }, async (req) => Lend.getProfile(c, await auth(req)));
+  app.post("/v1/lend/profile", {
+    onRequest: lendOn,
+    schema: H("Create / update your trader profile", { security: sec, body: strict({ handle: str(), bio: str(), payout: b58("where your share is paid (default: your Privy wallet)"), public: bool(), accepting: bool("take requests from owners") }, ["handle", "public", "accepting"]) }),
+  }, async (req) => Lend.saveProfile(c, await auth(req), req.body as any));
+
+  app.get("/v1/lend/requests", { onRequest: lendOn, schema: H("Open requests you sent (owner) and received (trader)", { security: sec }) }, async (req) => Lend.listRequests(c, await auth(req)));
+  app.post("/v1/lend/requests", {
+    onRequest: lendOn,
+    schema: H("Owner asks a trader to manage a mandate", { security: sec, body: strict({ vault: b58(), trader: str("handle"), amount: u64s("lamports"), shareBps: int(), rules: LendRules, note: str() }, ["vault", "trader", "amount", "shareBps", "rules"]) }),
+  }, async (req) => Lend.createRequest(c, await auth(req), req.body as any));
+  app.post("/v1/lend/requests/:id", {
+    onRequest: lendOn,
+    schema: H("Trader accepts (with the public key their browser generated) or declines; owner cancels", { security: sec, params: strict({ id: str() }, ["id"]), body: strict({ accept: bool(), key: b58() }, ["accept"]) }),
+  }, async (req) => Lend.answerRequest(c, await auth(req), (req.params as any).id, req.body as any));
+
+  app.post("/v1/lend/prepare", {
+    onRequest: lendOn,
+    schema: H("Step 1 of a SHRINCS-signed mandate (then /v1/actions/execute)", {
+      security: sec,
+      body: strict({
+        vault: b58(), mode: str("", { enum: ["stateful", "stateless"] }), minLeaf: u64s(),
+        action: strict({ kind: str("", { enum: ["create_mandate"] }), key: b58("trader's session public key"), payout: b58("trader's payout address"), amount: u64s("lamports"), shareBps: int(), rules: LendRules, requestId: str() },
+          ["kind", "key", "payout", "amount", "shareBps", "rules"]),
+      }, ["vault", "action"]),
+    }),
+  }, async (req) => A.prepare(c, await auth(req), req.body as any));
+
+  app.get("/v1/lend/mandates", { onRequest: lendOn, schema: H("Mandates you lent (owner) and trade (trader)", { security: sec }) }, async (req) => Lend.mine(c, await auth(req)));
+  app.get("/v1/lend/invite/:address", { onRequest: lendOn, schema: H("Invite link preview: the mandate's terms", { params: mParam }) }, async (req) => Lend.invite(c, (req.params as any).address));
+  app.get("/v1/lend/mandates/:address", { onRequest: lendOn, schema: H("Mandate: live state, positions at liquidation value, PnL, drawdown", { security: sec, params: mParam }) },
+    async (req) => Lend.view(c, await auth(req), (req.params as any).address));
+  app.get("/v1/lend/mandates/:address/history", { onRequest: lendOn, schema: H("Mandate trades", { security: sec, params: mParam }) },
+    async (req) => Lend.history(c, await auth(req), (req.params as any).address));
+  app.get("/v1/lend/mandates/:address/claim", { onRequest: lendOn, schema: H("Message the invite link's key signs to join", { security: sec, params: mParam }) },
+    async (req) => { const u = await auth(req); return { message: Lend.claimMessage((req.params as any).address, u.id) }; });
+  app.post("/v1/lend/mandates/:address/claim", { onRequest: lendOn, schema: H("Join a mandate from an invite link (ed25519 signature of the claim message, base58)", { security: sec, params: mParam, body: strict({ signature: str() }, ["signature"]) }) },
+    async (req) => Lend.claim(c, await auth(req), (req.params as any).address, req.body as any));
+  app.post("/v1/lend/mandates/:address/quote", {
+    onRequest: lendOn,
+    schema: H("Trader: build a swap of the mandate (sign tx with the mandate key, then /v1/tx/{id}/submit)", {
+      security: sec, params: mParam,
+      body: strict({ sessionKey: b58(), mint: b58(), side: str("", { enum: ["buy", "sell"] }), amount: u64s(), slippageBps: int() }, ["sessionKey", "mint", "side", "amount", "slippageBps"]),
+    }),
+  }, async (req) => Lend.quote(c, await auth(req), (req.params as any).address, req.body as any));
+  app.post("/v1/lend/mandates/:address/settle", { onRequest: lendOn, schema: H("Pay the trader's due share (no open positions, above the high-water mark)", { security: sec, params: mParam }) },
+    async (req) => Lend.settle(c, await auth(req), (req.params as any).address));
+  app.post("/v1/lend/mandates/:address/close", { onRequest: lendOn, schema: H("Owner: close (Privy wallet signs); SOL back now, positions swept to the wallet", { security: sec, params: mParam }) },
+    async (req) => Lend.close(c, await auth(req), (req.params as any).address));
+  app.post("/v1/lend/mandates/:address/sweep", { onRequest: lendOn, schema: H("Owner: retry moving a closed mandate's positions to the wallet", { security: sec, params: mParam }) },
+    async (req) => { await Lend.ownerOf(c, await auth(req), (req.params as any).address); return Lend.sweep(c, (req.params as any).address); });
 
   // ---------------- hooks ----------------
   app.post("/v1/hooks/helius", { schema: { tags: ["hooks"], summary: "Helius webhook: re-index touched vaults", hide: true } }, async (req, reply) => {

@@ -403,3 +403,49 @@ test("settings: jitoTipLamports 0 or 1000..0.01 SOL", async () => {
   await st.set("relayer", { ...DEFAULTS.relayer, jitoTipLamports: 0 });
   await st.set("relayer", { ...DEFAULTS.relayer, jitoTipLamports: 50_000 });
 });
+
+// ---------------- Lend your bag ----------------
+import { mandateDue, MANDATE, MAX_SHARE_BPS, encodeRules, MODE, decodeMandate, DISC } from "../../../packages/enshrinc-sdk/src/index.ts";
+
+test("lend: trader's share only above the high-water mark, capped at 50%", () => {
+  assert.equal(mandateDue(1_000n, 1_000n, 2000), 0n);
+  assert.equal(mandateDue(900n, 1_000n, 2000), 0n);
+  assert.equal(mandateDue(1_500n, 1_000n, 2000), 100n);
+  assert.equal(mandateDue(1_500n, 1_000n, 9000), 250n, "share above MAX_SHARE_BPS is treated as 50%");
+  assert.equal(MAX_SHARE_BPS, 5000);
+});
+
+test("lend: mandate layout matches the program (state.rs mandate::*)", () => {
+  // the Rust side: session::LEN = 415, then payout 32, share u16, closed u8, n_pos u8, pad 4, hwm, deposit, paid, created_at, 8 x 32 positions
+  assert.deepEqual([MANDATE.PAYOUT, MANDATE.SHARE_BPS, MANDATE.CLOSED, MANDATE.N_POS, MANDATE.HWM, MANDATE.DEPOSIT, MANDATE.PAID, MANDATE.CREATED_AT, MANDATE.POS, MANDATE.LEN],
+    [415, 447, 449, 450, 455, 463, 471, 479, 487, 743]);
+  const d = new Uint8Array(MANDATE.LEN);
+  d[0] = DISC.MANDATE;
+  d.set(encodeRules({ mode: MODE.ANY, routes: 1, maxSlippageBps: 100, perTradeLamports: 1n, dailyLamports: 2n, expiresAt: 3n, mints: [] }), 2);
+  const m1 = pk(), payout = pk();
+  d.set(payout.toBytes(), MANDATE.PAYOUT);
+  new DataView(d.buffer).setUint16(MANDATE.SHARE_BPS, 2000, true);
+  d[MANDATE.N_POS] = 1;
+  d.set(m1.toBytes(), MANDATE.POS);
+  new DataView(d.buffer).setBigUint64(MANDATE.HWM, 77n, true);
+  const m = decodeMandate(d);
+  assert.equal(m.shareBps, 2000);
+  assert.ok(m.payout.equals(payout) && m.positions.length === 1 && m.positions[0].equals(m1));
+  assert.equal(m.hwm, 77n);
+  assert.equal(m.rules.dailyLamports, 2n);
+});
+
+test("lend: create_mandate signs key, payout, amount, share and rules", () => {
+  const P = new Enshrinc(new PublicKey(PID));
+  const vault = pk(), key = pk(), payout = pk();
+  const rules = { mode: "any", routes: 1, maxSlippageBps: 100, perTradeLamports: "1", dailyLamports: "2", expiresAt: 3, mints: [] };
+  const a = actionFromJson({ kind: "create_mandate", key: key.toBase58(), payout: payout.toBase58(), amount: "5", shareBps: 2000, rules });
+  const m = actionMessage(P, vault, 9n, a);
+  assert.equal(m[64], ACTION.CREATE_MANDATE);
+  assert.deepEqual(m.slice(73, 105), key.toBytes());
+  assert.deepEqual(m.slice(105, 137), payout.toBytes());
+  assert.throws(() => actionFromJson({ kind: "create_mandate", key: key.toBase58(), payout: payout.toBase58(), amount: "5", shareBps: 5001, rules }));
+  const ix = P.mandateCreate(pk(), vault, key, payout, 5n, 2000, a.kind === "create_mandate" ? a.rules : (null as any));
+  assert.equal(ix.data[0], IX.MANDATE_CREATE);
+  assert.deepEqual(Uint8Array.from(ix.data.subarray(1)), m.slice(73));
+});

@@ -77,6 +77,12 @@ export async function prepare(c: Ctx, u: User, body: { vault: string; action: an
       }
     }
   }
+  if (a.kind === "create_mandate") {
+    // only through the hidden /v1/lend route (feature gate there); here: tier + readable checks
+    const t = await userTier(c, u);
+    if (!t.tier.features.lend) throw new ApiError(422, "tier_limit", `Lend your bag is not part of your tier (${t.tier.name})`, { tier: t.tier.id });
+    await (await import("./lend.ts")).checkCreate(c, u, body.vault, a, body.action);
+  }
   if (a.kind === "create_session") {
     const [t, list] = await Promise.all([userTier(c, u), sessions(c, body.vault)]);
     const active = list.filter((s) => !s.expired).length;
@@ -191,6 +197,7 @@ export async function finish(c: Ctx, u: User, job: ActionJob) {
   }
   await c.kv.del(`act:${job.actionId}`);
   c.poke(job.vault);
+  if (a.kind === "create_mandate") return { signature: sig, mandate: await (await import("./lend.ts")).recordCreate(c, u, job.vault, a, job.action, sig) };
   return { signature: sig };
 }
 
@@ -212,6 +219,7 @@ export async function submitParked(c: Ctx, u: User, id: string, input: { signedT
   const sig = await c.relay.send(tx, { kind: p.kind, vault: p.vault, userId: u.id, reserved: p.estimateLamports, jito: (p.kind === "swap" || p.kind === "launch") && p.meta.jito === true });
   if (p.vault) c.poke(p.vault);
   if (p.kind === "launch") await (await import("./launch.ts")).recordLaunch(c, p, sig);
+  if (p.kind === "lend_close") await (await import("./lend.ts")).afterClose(c, p);
   if (p.kind === "action_open") return { openSignature: sig, ...(await finish(c, u, p.meta.job as ActionJob)) };
   return { signature: sig };
 }

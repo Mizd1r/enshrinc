@@ -9,7 +9,7 @@ import { logError } from "./db.ts";
 import { IX, explainError, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
 
 export interface Ev {
-  kind: "deposit" | "withdraw" | "swap" | "session_create" | "session_update" | "session_revoke" | "vault_create" | "rejected";
+  kind: "deposit" | "withdraw" | "swap" | "session_create" | "session_update" | "session_revoke" | "vault_create" | "rejected" | "mandate_create" | "mandate_close" | "mandate_sweep";
   ix: number;
   ok: boolean;
   mint?: string | null;
@@ -26,6 +26,8 @@ const rdU64 = (b: Uint8Array, o: number) => new DataView(b.buffer, b.byteOffset)
 const TAG_KIND: Record<number, Ev["kind"]> = {
   [IX.CREATE_VAULT]: "vault_create", [IX.WITHDRAW_SOL]: "withdraw", [IX.WITHDRAW_SPL]: "withdraw", [IX.CREATE_SESSION]: "session_create",
   [IX.UPDATE_SESSION]: "session_update", [IX.REVOKE_SESSION]: "session_revoke", [IX.REVOKE_SESSION_GUARDIAN]: "session_revoke", [IX.SESSION_SWAP]: "swap",
+  // Lend your bag: SOL into a mandate and back, positions swept back
+  [IX.MANDATE_CREATE]: "mandate_create", [IX.MANDATE_CLOSE]: "mandate_close", [IX.MANDATE_SWEEP]: "mandate_sweep",
 };
 
 /** Pure: events for `vault` in one parsed transaction. */
@@ -50,7 +52,7 @@ export function classify(tx: ParsedTransactionWithMeta, vault: string, programId
     const kind = TAG_KIND[d[0]];
     if (!kind) continue; // config / signature-buffer plumbing
     const acc = ix.accounts.map((a) => a.toBase58());
-    const vaultPos: Record<number, number> = { [IX.CREATE_VAULT]: 1, [IX.REVOKE_SESSION_GUARDIAN]: 1, [IX.SESSION_SWAP]: 3 };
+    const vaultPos: Record<number, number> = { [IX.CREATE_VAULT]: 1, [IX.REVOKE_SESSION_GUARDIAN]: 1, [IX.SESSION_SWAP]: 3, [IX.MANDATE_CLOSE]: 1, [IX.MANDATE_SWEEP]: 1 };
     if (acc[vaultPos[d[0]] ?? 0] !== vault) continue;
     if (err) { out.push({ kind: "rejected", ix: i, ok: false, error: `${kind}: ${err}`, sessionKey: d[0] === IX.SESSION_SWAP ? acc[0] : null }); continue; }
     const e: Ev = { kind, ix: i, ok: true };
@@ -62,6 +64,12 @@ export function classify(tx: ParsedTransactionWithMeta, vault: string, programId
     if (d[0] === IX.CREATE_SESSION) Object.assign(e, { sessionKey: new PublicKey(d.slice(1, 33)).toBase58(), counterparty: acc[3] });
     if (d[0] === IX.UPDATE_SESSION || d[0] === IX.REVOKE_SESSION) e.counterparty = acc[3]; // session PDA; key resolved by the caller
     if (d[0] === IX.REVOKE_SESSION_GUARDIAN) e.counterparty = acc[2];
+    if (d[0] === IX.MANDATE_CREATE) Object.assign(e, { mint: null, solAmount: (-bal(vault)).toString(), counterparty: acc[3], sessionKey: new PublicKey(d.slice(1, 33)).toBase58() });
+    if (d[0] === IX.MANDATE_CLOSE) Object.assign(e, { mint: null, solAmount: bal(vault).toString(), counterparty: acc[2] });
+    if (d[0] === IX.MANDATE_SWEEP) {
+      const to = tokDelta(keys.indexOf(acc[4]));
+      Object.assign(e, { mint: acc[3], amount: to.delta.toString(), counterparty: acc[0] });
+    }
     if (d[0] === IX.SESSION_SWAP) {
       const buy = d[1] === 0;
       const fee = bal(acc[9]);

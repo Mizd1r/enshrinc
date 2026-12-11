@@ -50,6 +50,7 @@ const app = await buildApp(c, { logger: true, redis: env.redisUrl ? new Redis(en
 await app.listen({ port: env.port, host: env.host });
 if (process.env.INDEXER !== "0") indexer.start();
 if (process.env.MONITOR !== "0") monitor.start();
-const stop = async () => { indexer.stop(); webhook.stop(); monitor.stop(); await app.close(); await db.end(); await kv.close(); process.exit(0); };
+const stopLend = process.env.LEND_TICK !== "0" ? (await import("./lend.ts")).start(c) : () => {};
+const stop = async () => { stopLend(); indexer.stop(); webhook.stop(); monitor.stop(); await app.close(); await db.end(); await kv.close(); process.exit(0); };
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

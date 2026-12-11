@@ -2,6 +2,7 @@
 # API integration on a fresh localnet: throwaway Postgres + solana-test-validator (mock router at
 # the Jupiter address) + real deploy of programs/enshrinc, then apps/api/test/localnet.ts drives
 # the HTTP API in-process (dev auth, in-memory KV).
+# Optional arg: another test file with the same interface (e.g. apps/api/test/lend-localnet.ts).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH=$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:/usr/lib/postgresql/16/bin:$PATH
@@ -26,4 +27,4 @@ solana airdrop 20 -k "$KEYS/deployer.json" --url localhost >/dev/null
 solana program deploy programs/enshrinc/target/deploy/enshrinc.so --program-id "$KEYS/program.json" -k "$KEYS/deployer.json" --url localhost | tail -1
 
 DATABASE_URL="postgres://postgres@localhost:$PGPORT/enshrinc_test?host=/tmp" \
-  node apps/api/test/localnet.ts http://127.0.0.1:8899 "$KEYS/deployer.json" "$(solana-keygen pubkey "$KEYS/program.json")"
+  node "${1:-apps/api/test/localnet.ts}" http://127.0.0.1:8899 "$KEYS/deployer.json" "$(solana-keygen pubkey "$KEYS/program.json")"

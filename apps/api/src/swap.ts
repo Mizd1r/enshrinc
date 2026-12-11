@@ -12,27 +12,39 @@ import { minOutFor } from "./router.ts";
 import { NoAllowedRoute } from "./pump.ts";
 import { logError } from "./db.ts";
 import {
-  ata, createAtaIdempotent, decodeSession, decodeLaunch, isLaunchVault, launchLeftToday, dailyLeft, MODE, ROUTE, SIDE, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, WSOL_MINT, VAULT,
+  ata, createAtaIdempotent, decodeSession, decodeMandate, decodeLaunch, isLaunchVault, launchLeftToday, dailyLeft, MODE, ROUTE, SIDE, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, WSOL_MINT, VAULT,
+  MANDATE, MAX_POSITIONS,
 } from "../../../packages/enshrinc-sdk/src/index.ts";
 
 const day = () => Math.floor(Date.now() / 86_400_000);
 export interface QuoteBody { vault: string; sessionKey: string; mint: string; side: "buy" | "sell"; amount: string; slippageBps: number }
 
-export async function quote(c: Ctx, u: User, b: QuoteBody) {
+/**
+ * `mandate` (Lend your bag): trade that mandate instead of the vault. The caller (lend.ts) has
+ * checked the user is the mandate's trader; the mandate is the trading account and its own session.
+ */
+export async function quote(c: Ctx, u: User, b: QuoteBody, mandate?: PublicKey, feeUser: User = u) {
   const s = await c.settings.get();
   if (s.pause.trading) throw paused("Trading is paused. Withdrawals keep working.");
-  await ownedVault(c, u, b.vault);
+  if (!mandate) await ownedVault(c, u, b.vault);
   const P = c.chain.program;
   let vault: PublicKey, key: PublicKey, mint: PublicKey, amountIn: bigint;
-  try { vault = new PublicKey(b.vault); key = new PublicKey(b.sessionKey); mint = new PublicKey(b.mint); amountIn = BigInt(b.amount); } catch { throw bad("Bad address or amount"); }
+  try { vault = mandate ?? new PublicKey(b.vault); key = new PublicKey(b.sessionKey); mint = new PublicKey(b.mint); amountIn = BigInt(b.amount); } catch { throw bad("Bad address or amount"); }
   if (amountIn <= 0n) throw bad("Amount must be > 0");
   if (mint.equals(WSOL_MINT)) throw bad("Pick a token other than SOL");
   if (!Number.isInteger(b.slippageBps) || b.slippageBps < 1 || b.slippageBps > 5000) throw bad("slippageBps must be 1..5000");
 
   // --- the key's rules (same checks as the program, with readable reasons) ---
-  const [sessInfo, mintInfo, vaultInfo] = await c.chain.conn.getMultipleAccountsInfo([P.sessionPda(vault, key), mint, vault], "confirmed");
-  if (!sessInfo) throw notFound("Session key not found (revoked?)");
+  const [sessInfo, mintInfo, vaultInfo] = await c.chain.conn.getMultipleAccountsInfo([mandate ?? P.sessionPda(vault, key), mint, vault], "confirmed");
+  if (!sessInfo) throw notFound(mandate ? "Mandate not found (closed?)" : "Session key not found (revoked?)");
   const sess = decodeSession(sessInfo.data);
+  if (mandate) {
+    const md = decodeMandate(sessInfo.data);
+    if (md.closed) throw ruleViolation("closed", "This mandate is closed");
+    if (!md.key.equals(key)) throw bad("Wrong key for this mandate");
+    if (b.side === "buy" && md.positions.length >= MAX_POSITIONS && !md.positions.some((p) => p.equals(mint)))
+      throw ruleViolation("positions_full", `A mandate holds at most ${MAX_POSITIONS} tokens at once; sell one first`);
+  }
   const r = sess.rules;
   const now = Math.floor(Date.now() / 1000);
   if (Number(r.expiresAt) <= now) throw ruleViolation("expired", "This session key has expired");
@@ -45,8 +57,8 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
     if (amountIn > r.perTradeLamports) throw ruleViolation("per_trade_limit", `Over the per-trade limit (${Number(r.perTradeLamports) / 1e9} SOL)`, { max: r.perTradeLamports.toString() });
     const left = dailyLeft(sess, now);
     if (amountIn > left) throw ruleViolation("daily_limit", `Over today's limit (${Number(left) / 1e9} SOL left)`, { left: left.toString() });
-    const rent = await c.chain.conn.getMinimumBalanceForRentExemption(VAULT.LEN);
-    if (!vaultInfo || BigInt(vaultInfo.lamports - rent) < amountIn) throw bad("Not enough SOL in the wallet");
+    const rent = await c.chain.conn.getMinimumBalanceForRentExemption(mandate ? MANDATE.LEN : VAULT.LEN);
+    if (!vaultInfo || BigInt(vaultInfo.lamports - rent) < amountIn) throw bad(mandate ? "Not enough SOL in the mandate" : "Not enough SOL in the wallet");
   }
 
   // --- route: direct pump.fun / PumpSwap when the token is there and allowed, else Jupiter ---
@@ -59,7 +71,7 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
   const tokenProgram = mintInfo.owner;
   // a vault that launched a coin through Enshrinc Launch carries the mint's launch PDA; its own
   // coin's sells are limited per day (checked here for a readable error, enforced on chain)
-  const launched = !!vaultInfo && isLaunchVault(vaultInfo.data);
+  const launched = !mandate && !!vaultInfo && isLaunchVault(vaultInfo.data);
   if (launched && side === SIDE.SELL) {
     const li = await c.chain.conn.getAccountInfo(P.launchPda(mint), "confirmed");
     if (li && li.owner.equals(P.programId)) {
@@ -73,7 +85,7 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
   const vaultToken = ata(vault, mint, tokenProgram);
   if (side === SIDE.SELL) {
     const bal = await c.chain.conn.getTokenAccountBalance(vaultToken).catch(() => null);
-    if (!bal || BigInt(bal.value.amount) < amountIn) throw bad("Not enough tokens in the wallet");
+    if (!bal || BigInt(bal.value.amount) < amountIn) throw bad(mandate ? "Not enough tokens in the mandate" : "Not enough tokens in the wallet");
   }
   const [wsol] = P.wsolPda(vault);
   let rt;
@@ -88,10 +100,10 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
   const minOut = minOutFor(rt.quoteOut, b.slippageBps);
   if (minOut <= 0n) throw bad("Trade too small");
 
-  const t = await userTier(c, u);
+  const t = await userTier(c, feeUser); // a mandate's fees come out of the owner's money: owner's tier
   const ix = P.sessionSwap({
     sessionKey: key, relayer: c.chain.relayer.publicKey, treasury: await treasury(c), vault, vaultToken, mint, side, route: rt.route,
-    feeBps: t.tier.feeBps, amountIn, minOut, quoteOut: rt.quoteOut, routeKeys: rt.routeKeys, routeData: rt.routeData, launched,
+    feeBps: t.tier.feeBps, amountIn, minOut, quoteOut: rt.quoteOut, routeKeys: rt.routeKeys, routeData: rt.routeData, launched, mandate: !!mandate,
   });
   const ataIx = createAtaIdempotent(c.chain.relayer.publicKey, vault, mint, tokenProgram);
   const { m, jito, tip } = await compileProtected(c.chain, [ataIx, ...(rt.pre ?? []), ix], { cu: rt.cu, priority: s.relayer.priorityMicroLamports, luts: rt.luts }, s.relayer.jitoTipLamports);
@@ -101,8 +113,8 @@ export async function quote(c: Ctx, u: User, b: QuoteBody) {
   const ataRent = hasAta ? 0 : await c.chain.conn.getMinimumBalanceForRentExemption(tokenProgram.equals(TOKEN_PROGRAM) ? 165 : 170);
   const est = feeEstimate(m, rt.cu, s.relayer.priorityMicroLamports) + ataRent + (rt.preLamports ?? 0) + tip;
   const ptx = await c.relay.park({
-    kind: "swap", userId: u.id, vault: b.vault, message: Buffer.from(bytes).toString("base64"), signers: [key.toBase58()], estimateLamports: est,
-    meta: { sessionKey: key.toBase58(), mint: b.mint, side: b.side, amountIn: b.amount, quoteOut: rt.quoteOut.toString(), route: rt.route, jito },
+    kind: "swap", userId: u.id, vault: mandate ? mandate.toBase58() : b.vault, message: Buffer.from(bytes).toString("base64"), signers: [key.toBase58()], estimateLamports: est,
+    meta: { sessionKey: key.toBase58(), mint: b.mint, side: b.side, amountIn: b.amount, quoteOut: rt.quoteOut.toString(), route: rt.route, jito, mandate: mandate?.toBase58() ?? null },
   });
   const feeBase = side === SIDE.BUY ? amountIn : rt.quoteOut;
   return {
