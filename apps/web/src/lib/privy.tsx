@@ -6,6 +6,7 @@ import { toSolanaWalletConnectors, useWallets, useSignTransaction } from "@privy
 import { AccountCtx, type Account } from "./account.tsx";
 import { setAuth } from "./api.ts";
 import type { LoginOpts } from "../screens/login.tsx";
+import { isDark } from "./theme.ts";
 
 const APP_ID = import.meta.env.VITE_PRIVY_APP_ID as string;
 const connectors = toSolanaWalletConnectors({ shouldAutoConnect: true });
@@ -48,7 +49,7 @@ export default function PrivyAccount({ children }: { children: ReactNode }) {
         // Solana only. Without an explicit walletList Privy shows the WalletConnect explorer
         // (~180 mostly-EVM wallets: 1inch, MetaMask, …) even in solana-only mode.
         appearance: {
-          theme: document.documentElement.classList.contains("dark") ? "dark" : "light", accentColor: "#7C42FA", logo: "/logo.svg", landingHeader: "Log in to Enshrinc",
+          theme: isDark() ? "dark" : "light", accentColor: "#7C42FA", logo: isDark() ? "/logo.svg" : "/logo-light.svg", landingHeader: "Log in to Enshrinc",
           walletChainType: "solana-only", walletList: SOLANA_WALLETS, showWalletLoginFirst: false,
         },
         embeddedWallets: { solana: { createOnLogin: "all-users" }, ethereum: { createOnLogin: "off" } },
