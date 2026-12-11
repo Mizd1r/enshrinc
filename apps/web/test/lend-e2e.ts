@@ -79,8 +79,9 @@ for (const vp of VIEWPORTS) {
   const shot = (n: string, p: Page = page) => p.screenshot({ path: `${SHOTS}/${vp.name}-${n}.png`, fullPage: !vp.isMobile });
   const navBar = () => (vp.isMobile ? page.locator("nav.tabbar") : page.locator("nav[aria-label=Main]"));
   const openUpdate = async (label: string) => {
-    if (vp.isMobile) { await page.locator("nav.tabbar").getByRole("button", { name: "More" }).click(); await page.getByRole("menuitem", { name: new RegExp(label) }).click(); }
-    else { await page.getByRole("button", { name: "New updates" }).click(); await page.getByRole("menuitem", { name: new RegExp(label) }).click(); }
+    // dropdown rows are plain buttons inside the popover dialog
+    if (vp.isMobile) { await page.locator("nav.tabbar").getByRole("button", { name: "More" }).click(); await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: new RegExp(label) }).click(); }
+    else { await page.getByRole("button", { name: "New updates" }).click(); await page.getByRole("dialog", { name: "New updates" }).getByRole("button", { name: new RegExp(label) }).click(); }
   };
   const user = `lend-owner-${vp.name}-${Date.now()}`;
   const devkey = bs58.encode(Keypair.generate().secretKey.slice(0, 32));
