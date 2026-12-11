@@ -116,8 +116,32 @@ async function pool() {
   throw new Error("no live SOL-quoted PumpSwap v2 trade found");
 }
 
+/** Enshrinc Launch: what pump.fun `create_v2` (non-mayhem) and the fee-sharing program read. */
+async function launch() {
+  const MAYHEM = new PublicKey("MAyhSmzXzV1pTf7LsNkrNwkWKTo4ougAJ1PPg47MD4e");
+  const p = (seeds: (Buffer | Uint8Array)[], prog: PublicKey) => PublicKey.findProgramAddressSync(seeds, prog)[0].toBase58();
+  const meta = {
+    global: p([Buffer.from("global")], PUMP),
+    mintAuthority: p([Buffer.from("mint-authority")], PUMP),
+    eventAuthority: p([Buffer.from("__event_authority")], PUMP),
+    globalParams: p([Buffer.from("global-params")], MAYHEM),
+    solVault: p([Buffer.from("sol-vault")], MAYHEM),
+    mayhem: MAYHEM.toBase58(),
+    feesGlobal: p([Buffer.from("global")], FEES),
+    feesEventAuthority: p([Buffer.from("__event_authority")], FEES),
+    ammEventAuthority: p([Buffer.from("__event_authority")], AMM),
+    feeConfig: p([Buffer.from("fee_config"), PUMP.toBuffer()], FEES),
+  };
+  const accs = await accounts(Object.values(meta));
+  save("launch", meta, accs);
+  console.log("launch", meta);
+}
+
+const FEES = new PublicKey("pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ");
 await dumpProgram(PUMP, "pump");
 await dumpProgram(AMM, "pump_amm");
+await dumpProgram(FEES, "pump_fees");
+await launch();
 await curve();
 await pool();
 // Everything a validator fork needs besides the two programs (scripts/pump-fork.sh --clone's

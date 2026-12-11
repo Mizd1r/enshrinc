@@ -16,6 +16,8 @@ echo "== 4. program build (sbf v3, Pinocchio) + mock router + Mollusk tests"
 (cd tests/mock_router && cargo build-sbf --arch v3 2>&1 | grep -E "^error|Error:" || true)
 echo "so_bytes=$(stat -c%s programs/enshrinc/target/deploy/enshrinc.so)"
 cargo test --release --offline -p wallet-tests --test program -- --nocapture --test-threads=1 2>&1 | grep -E "^test |CU|bytes|rejected|test result"
+echo "== 4a. Enshrinc Launch (launch_create/tighten/claim/admin, buyback_burn, launch rules)"
+cargo test --release --offline -p wallet-tests --test launch -- --nocapture --test-threads=1 2>&1 | grep -E "^test |CU|rejected|test result"
 echo "== 4b. direct pump.fun / PumpSwap routes on a mainnet fork (real pump programs in Mollusk)"
 [ -f tests/fork/fixtures/pump.so ] || echo "   (no fixtures: node tests/fork/dump.ts <mainnet-rpc>; full API e2e: MAINNET_RPC=... bash scripts/pump-fork.sh)"
 cargo test --release --offline -p wallet-tests --test fork -- --nocapture --test-threads=1 2>&1 | grep -E "^test |SKIP|reserve ideal|test result"
