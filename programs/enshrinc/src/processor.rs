@@ -107,9 +107,15 @@ fn sys_space_owner(target: &AccountView, space: usize, owner: &[u8; 32], signers
 /// Create a PDA account owned by `owner`, funded by `payer`. Works even if someone
 /// pre-funded the address (griefing): tops up, then allocate + assign.
 fn create_pda(payer: &AccountView, target: &AccountView, space: usize, owner: &[u8; 32], seeds: &[Seed]) -> ProgramResult {
+    create_pda_by(payer, &[], target, space, owner, seeds)
+}
+
+/// `create_pda` with a PDA payer (`payer_seeds` non-empty).
+fn create_pda_by(payer: &AccountView, payer_seeds: &[Seed], target: &AccountView, space: usize, owner: &[u8; 32], seeds: &[Seed]) -> ProgramResult {
     let need = rent_min(space)?;
     let have = target.lamports();
-    let signers = [Signer::from(seeds)];
+    let both = [Signer::from(seeds), Signer::from(payer_seeds)];
+    let signers = if payer_seeds.is_empty() { &both[..1] } else { &both[..] };
     if have == 0 {
         let mut d = [0u8; 52];
         d[4..12].copy_from_slice(&need.to_le_bytes());
@@ -121,12 +127,12 @@ fn create_pda(payer: &AccountView, target: &AccountView, space: usize, owner: &[
         ];
         let sys = Address::new_from_array(SYSTEM_PROGRAM);
         let ix = InstructionView { program_id: &sys, data: &d, accounts: &metas };
-        return invoke_signed(&ix, &[payer, target], &signers);
+        return invoke_signed(&ix, &[payer, target], signers);
     }
     if need > have {
-        sys_transfer(payer, target, need - have, &[])?;
+        sys_transfer(payer, target, need - have, &signers[1..])?;
     }
-    sys_space_owner(target, space, owner, &signers)
+    sys_space_owner(target, space, owner, &signers[..1])
 }
 
 fn pda<const N: usize>(seeds: &[&[u8]; N], program_id: &Address) -> Result<(Address, u8), ProgramError> {
@@ -152,6 +158,11 @@ pub fn process(program_id: &Address, accounts: &mut [AccountView], d: &[u8]) -> 
         ix::REVOKE_SESSION => revoke_session(program_id, a),
         ix::REVOKE_SESSION_GUARDIAN => revoke_session_guardian(program_id, a),
         ix::SESSION_SWAP => session_swap(program_id, a, rest),
+        ix::LAUNCH_CREATE => launch_create(program_id, a, rest),
+        ix::LAUNCH_TIGHTEN => launch_tighten(program_id, a, rest),
+        ix::LAUNCH_CLAIM => launch_claim(program_id, a),
+        ix::LAUNCH_ADMIN => launch_admin(program_id, a, rest),
+        ix::BUYBACK_BURN => buyback_burn(program_id, a, rest),
         _ => Err(e(err::BAD_INSTRUCTION)),
     }
 }
@@ -371,7 +382,8 @@ fn withdraw_sol(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     mv(vault, recipient, amount)
 }
 
-/// [vault (w), sigbuf (w), authority (w), vault_token (w), mint, destination (w), token_program]
+/// [vault (w), sigbuf (w), authority (w), vault_token (w), mint, destination (w), token_program,
+/// launch (w; only for vaults that launched a coin: PDA ["launch", mint])]
 /// data: amount u64
 fn withdraw_spl(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     let [vault, buf, authority, from, mint, dest, tp] = accs::<7>(a)?;
@@ -381,6 +393,9 @@ fn withdraw_spl(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     req!(mint.owned_by(tp.address()) && mint.data_len() >= 82, err::BAD_MINT);
     let decimals = data(mint)[44];
     authorize(pid, vault, buf, authority, action::WITHDRAW_SPL, &[key(mint), key(dest), d])?;
+    if launched(vault) {
+        launch_guard(pid, a.get(7).ok_or(ProgramError::NotEnoughAccountKeys)?, vault, mint, rd_u64(d, 0), true)?;
+    }
     let mut x = [0u8; 10];
     x[0] = 12; // TransferChecked
     x[1..9].copy_from_slice(d);
@@ -496,21 +511,19 @@ fn token_cpi(tp: &AccountView, data: &[u8], metas: &[InstructionAccount], views:
 /// Max accounts handed to the router (Jupiter routes use address lookup tables).
 const MAX_ROUTE: usize = 64;
 
+/// CPI `router` with `route` as its accounts; `pdas` (signed for by `sg`) become signers.
 #[inline(never)]
-fn route_cpi(router: &AccountView, vault: &AccountView, route: &[AccountView], data: &[u8], payer: Option<(&AccountView, &[Seed])>) -> ProgramResult {
+fn route_cpi(router: &AccountView, route: &[AccountView], data: &[u8], pdas: &[&Address], sg: &[Signer]) -> ProgramResult {
     req!(route.len() <= MAX_ROUTE, err::BAD_INSTRUCTION);
     let mut metas = [const { MaybeUninit::<InstructionAccount>::uninit() }; MAX_ROUTE];
     for (m, x) in metas.iter_mut().zip(route) {
-        let pda_signer = x.address() == vault.address() || payer.is_some_and(|(p, _)| x.address() == p.address());
+        let pda_signer = pdas.contains(&x.address());
         m.write(InstructionAccount::new(x.address(), x.is_writable(), x.is_signer() || pda_signer));
     }
     // SAFETY: the first route.len() entries were initialised above.
     let metas = unsafe { core::slice::from_raw_parts(metas.as_ptr() as *const InstructionAccount, route.len()) };
     let ix = InstructionView { program_id: router.address(), data, accounts: metas };
-    with_vault_signer(vault, |sg| match payer {
-        Some((_, seeds)) => route_invoke(&ix, route, &[sg[0].clone(), Signer::from(seeds)]),
-        None => route_invoke(&ix, route, sg),
-    })
+    route_invoke(&ix, route, sg)
 }
 
 /// Separate frame: the CPI account array alone is ~3.5 KB of stack.
@@ -533,17 +546,16 @@ fn token_amount(t: &AccountView) -> Result<u64, ProgramError> {
 /// pump itself enforces that the curve is `["bonding-curve", base_mint]` and that the pool
 /// token accounts are the pool's; we pin base_mint, quote mint and the trader.
 #[inline(never)]
-fn direct_reserves(route: u8, sd: u8, ra: &[AccountView], d: &[u8], m: &[u8; 32], vault: &AccountView, wsol: &AccountView) -> Result<(u64, u64), ProgramError> {
+fn direct_reserves(route: u8, sd: u8, ra: &[AccountView], d: &[u8], m: &[u8; 32], curve_user: &AccountView, amm_user: &AccountView) -> Result<(u64, u64), ProgramError> {
     req!(d.len() >= 8, err::BAD_ROUTE);
     let disc: &[u8] = &d[..8];
     if route == ROUTE_PUMP_FUN {
         let ok = if sd == side::BUY { disc == pump::BUY_V3 || disc == pump::BUY_EXACT_QUOTE_IN_V3 } else { disc == pump::SELL_V3 };
         req!(ok && ra.len() == pump::N_ACCOUNTS, err::BAD_ROUTE);
         req!(key(&ra[pump::A_BASE_MINT]) == m && *key(&ra[pump::A_QUOTE_MINT]) == WSOL_MINT, err::BAD_ROUTE);
-        // SOL-paired curves pay native SOL from the signer: on buys that is the temp PDA
-        // (still a plain system account), on sells the curve credits the vault directly.
-        let user = if sd == side::BUY { wsol } else { vault };
-        req!(ra[pump::A_USER].address() == user.address(), err::BAD_ROUTE);
+        // SOL-paired curves pay native SOL from the signer: on buys that is a system-owned
+        // PDA (session swaps: the temp PDA), on sells the curve credits the vault directly.
+        req!(ra[pump::A_USER].address() == curve_user.address(), err::BAD_ROUTE);
         let c = &ra[pump::A_CURVE];
         req!(c.owned_by(&Address::new_from_array(PUMP_FUN)), err::BAD_ROUTE);
         let cd = data(c);
@@ -558,7 +570,7 @@ fn direct_reserves(route: u8, sd: u8, ra: &[AccountView], d: &[u8], m: &[u8; 32]
             disc == amm::SELL_V2 || disc == amm::SELL
         };
         req!(ok && ra.len() >= amm::MIN_ACCOUNTS, err::BAD_ROUTE);
-        req!(ra[amm::A_USER].address() == vault.address(), err::BAD_ROUTE);
+        req!(ra[amm::A_USER].address() == amm_user.address(), err::BAD_ROUTE);
         req!(key(&ra[amm::A_BASE_MINT]) == m && *key(&ra[amm::A_QUOTE_MINT]) == WSOL_MINT, err::BAD_ROUTE);
         let p = &ra[amm::A_POOL];
         req!(p.owned_by(&Address::new_from_array(PUMP_SWAP)), err::BAD_ROUTE);
@@ -582,17 +594,59 @@ fn bps(x: u64, b: u16) -> u64 {
     ((x as u128 * b as u128) / 10_000) as u64
 }
 
+/// Session key + relayer gate shared by `session_swap` and `launch_create`: signers, pause,
+/// key not expired, route allowed and pointing at its program, `spend` lamports within the
+/// per-trade and daily limits (day rolled over). Returns the session data and today's spend.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn session_gate<'a>(
+    pid: &Address,
+    sk: &AccountView,
+    relayer: &AccountView,
+    cfg: &AccountView,
+    vault: &AccountView,
+    sess: &'a AccountView,
+    route: u8,
+    router: &AccountView,
+    spend: u64,
+) -> Result<(&'a mut [u8], u64), ProgramError> {
+    signer(sk)?;
+    signer(relayer)?;
+    not_paused(pid, cfg)?;
+    req!(rd_32(data(cfg), config::RELAYER) == key(relayer), err::UNAUTHORIZED);
+    let s = load_session(pid, vault, sess)?;
+    req!(rd_32(s, session::KEY) == key(sk), err::UNAUTHORIZED);
+    let r = &s[session::RULES..session::RULES + rules::MAX_LEN];
+    let now = Clock::get()?.unix_timestamp;
+    req!(now < rd_u64(r, rules::EXPIRES_AT) as i64, err::SESSION_EXPIRED);
+    req!(r[rules::ROUTES] & route != 0, err::ROUTE_NOT_ALLOWED);
+    req!(route_program(route) == Some(*key(router)), err::ROUTE_NOT_ALLOWED);
+    let (per_trade, daily) = (rd_u64(r, rules::PER_TRADE), rd_u64(r, rules::DAILY));
+    let day = (now / DAY) as u64;
+    if rd_u64(s, session::DAY) != day {
+        s[session::DAY..session::DAY + 8].copy_from_slice(&day.to_le_bytes());
+        s[session::SPENT_TODAY..session::SPENT_TODAY + 8].fill(0);
+    }
+    let spent_today = rd_u64(s, session::SPENT_TODAY);
+    req!(spend <= per_trade, err::PER_TRADE_LIMIT);
+    req!(spent_today.checked_add(spend).ok_or(e(err::MATH))? <= daily, err::DAILY_LIMIT);
+    Ok((s, spent_today))
+}
+
 /// Swap SOL <-> one token inside the vault, authorised by a session key.
 ///
 /// Accounts: 0 session_key (s), 1 relayer (s,w), 2 config, 3 vault (w), 4 session (w),
 /// 5 wsol_tmp (w, PDA ["wsol", vault]), 6 wsol_mint, 7 vault_token (w), 8 mint,
 /// 9 treasury (w), 10 token_program (SPL Token), 11 system, 12 router, 13.. route accounts.
+/// Vaults that launched a coin pass the mint's launch PDA at 13 (route accounts from 14).
 ///
 /// Data: side u8, route u8, fee_bps u16, amount_in u64, min_out u64, quote_out u64,
 /// wsol_bump u8, router_ix_data...
 fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     let [sk, relayer, cfg, vault, sess, wsol, wsol_mint, vtok, mint, treasury, tp, _sys, router] = accs::<13>(a)?;
-    let route_accs = &a[13..];
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    let (la, route_accs) = if launched(vault) { (a.get(13), a.get(14..).unwrap_or(&[])) } else { (None, &a[13..]) };
+    req!(!launched(vault) || la.is_some(), err::BAD_ACCOUNT);
     req!(d.len() >= 29, err::BAD_INSTRUCTION);
     let (sd, route) = (d[0], d[1]);
     let fee_bps = u16::from_le_bytes([d[2], d[3]]);
@@ -603,23 +657,10 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     let router_data = &d[29..];
     req!(sd == side::BUY || sd == side::SELL, err::BAD_INSTRUCTION);
 
-    // --- who may trade ---
-    signer(sk)?;
-    signer(relayer)?;
-    not_paused(pid, cfg)?;
-    let c = data(cfg);
-    req!(rd_32(c, config::RELAYER) == key(relayer), err::UNAUTHORIZED);
-    req!(rd_32(c, config::TREASURY) == key(treasury), err::BAD_ACCOUNT);
-    owned(vault, pid, DISC_VAULT, vault::LEN)?;
-    let s = load_session(pid, vault, sess)?;
-    req!(rd_32(s, session::KEY) == key(sk), err::UNAUTHORIZED);
+    // --- who may trade, within which limits ---
+    req!(rd_32(data(cfg), config::TREASURY) == key(treasury), err::BAD_ACCOUNT);
+    let (s, spent_today) = session_gate(pid, sk, relayer, cfg, vault, sess, route, router, if sd == side::BUY { amount_in } else { 0 })?;
     let r = &s[session::RULES..session::RULES + rules::MAX_LEN];
-
-    // --- rules ---
-    let now = Clock::get()?.unix_timestamp;
-    req!(now < rd_u64(r, rules::EXPIRES_AT) as i64, err::SESSION_EXPIRED);
-    req!(r[rules::ROUTES] & route != 0, err::ROUTE_NOT_ALLOWED);
-    req!(route_program(route) == Some(*key(router)), err::ROUTE_NOT_ALLOWED);
     let m = key(mint);
     let mint_prog = vtok.owner();
     req!(*m != WSOL_MINT && mint.owned_by(&mint_prog), err::BAD_MINT);
@@ -634,25 +675,14 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     req!(fee_bps <= MAX_FEE_BPS, err::FEE_TOO_HIGH);
     let slip = u16::from_le_bytes([r[rules::MAX_SLIPPAGE_BPS], r[rules::MAX_SLIPPAGE_BPS + 1]]);
     req!(min_out > 0 && min_out as u128 * 10_000 >= quote_out as u128 * (10_000 - slip as u128), err::SLIPPAGE);
-    let per_trade = rd_u64(r, rules::PER_TRADE);
-    let daily = rd_u64(r, rules::DAILY);
-    let day = (now / DAY) as u64;
-    if rd_u64(s, session::DAY) != day {
-        s[session::DAY..session::DAY + 8].copy_from_slice(&day.to_le_bytes());
-        s[session::SPENT_TODAY..session::SPENT_TODAY + 8].fill(0);
-    }
-    let spent_today = rd_u64(s, session::SPENT_TODAY);
-    if sd == side::BUY {
-        req!(amount_in <= per_trade, err::PER_TRADE_LIMIT);
-        req!(spent_today.checked_add(amount_in).ok_or(e(err::MATH))? <= daily, err::DAILY_LIMIT);
-    }
 
     // --- accounts the router may touch ---
     let vk = *key(vault);
     // pump.fun curve buys spend native SOL from a system-owned signer: the temp PDA, which
     // then stays a plain system account instead of becoming a wSOL token account.
     let native = route == ROUTE_PUMP_FUN && sd == side::BUY;
-    let venue = if route == ROUTE_JUPITER { None } else { Some(direct_reserves(route, sd, route_accs, router_data, m, vault, wsol)?) };
+    let curve_user = if sd == side::BUY { wsol } else { vault };
+    let venue = if route == ROUTE_JUPITER { None } else { Some(direct_reserves(route, sd, route_accs, router_data, m, curve_user, vault)?) };
     req!(*key(tp) == TOKEN_PROGRAM && *key(wsol_mint) == WSOL_MINT, err::BAD_ACCOUNT);
     let t0 = check_token_acc(vtok, m, &vk)?;
     for x in route_accs {
@@ -693,7 +723,13 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     }
 
     // --- the swap: router runs with the vault (and, for native buys, the temp PDA) as signer ---
-    route_cpi(router, vault, route_accs, router_data, if native { Some((wsol, &wseeds[..])) } else { None })?;
+    with_vault_signer(vault, |vs| {
+        if native {
+            route_cpi(router, route_accs, router_data, &[vault.address(), wsol.address()], &[vs[0].clone(), Signer::from(&wseeds)])
+        } else {
+            route_cpi(router, route_accs, router_data, &[vault.address()], vs)
+        }
+    })?;
 
     // --- settle: everything comes back to the vault ---
     let t1 = check_token_acc(vtok, m, &vk)?;
@@ -734,6 +770,9 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
         if let Some((sr, tr)) = venue {
             req!(venue_price_ok(sd, sr, tr, out, sold, slip), err::SLIPPAGE);
         }
+        if let Some(la) = la {
+            launch_guard(pid, la, vault, mint, sold, false)?;
+        }
         sol_moved = out;
         fee = bps(out, fee_bps);
     }
@@ -744,4 +783,294 @@ fn session_swap(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
     let tr = rd_u64(s, session::TRADES).saturating_add(1);
     s[session::TRADES..session::TRADES + 8].copy_from_slice(&tr.to_le_bytes());
     Ok(())
+}
+
+// ---------- Enshrinc Launch ----------
+//
+// A dev launches a pump.fun coin whose creator is their vault, so the dev wallet holds the
+// coin from the first block and creator fees can only be collected through this program.
+// The dev's rules (daily outflow limit as % of supply, optional withdrawal lock) live in the
+// launch PDA, bind only the launching vault, and can only be tightened.
+
+#[inline(always)]
+fn launched(vault: &AccountView) -> bool {
+    data(vault)[vault::LAUNCHES] != 0
+}
+
+fn rd_u16(d: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([d[o], d[o + 1]])
+}
+
+/// Enforce the launch rules for `amount` of `mint` leaving `vault` (a sell or a withdrawal).
+/// `la` must be the mint's launch PDA; if no launch exists for the mint, or it was launched
+/// by another vault, nothing is restricted.
+fn launch_guard(pid: &Address, la: &AccountView, vault: &AccountView, mint: &AccountView, amount: u64, withdraw: bool) -> ProgramResult {
+    let mk = key(mint);
+    if !la.owned_by(pid) {
+        let (addr, _) = pda(&[SEED_LAUNCH, mk], pid)?;
+        req!(addr == *la.address(), err::BAD_PDA);
+        return Ok(());
+    }
+    // A DISC_LAUNCH account only ever exists at its mint's PDA (launch_create checks it).
+    owned(la, pid, DISC_LAUNCH, launch::LEN)?;
+    let l = data_mut(la);
+    req!(rd_32(l, launch::MINT) == mk, err::BAD_PDA);
+    if rd_32(l, launch::VAULT) != key(vault) {
+        return Ok(());
+    }
+    req!(!withdraw || l[launch::NO_WITHDRAW] == 0, err::LAUNCH_LOCKED);
+    let md = data(mint);
+    req!(md.len() >= 82, err::BAD_MINT);
+    let limit = launch_limit(rd_u64(md, 36), rd_u16(l, launch::SELL_BPS));
+    let day = (Clock::get()?.unix_timestamp / DAY) as u64;
+    if rd_u64(l, launch::DAY) != day {
+        l[launch::DAY..launch::DAY + 8].copy_from_slice(&day.to_le_bytes());
+        l[launch::OUT_TODAY..launch::OUT_TODAY + 8].fill(0);
+    }
+    let today = rd_u64(l, launch::OUT_TODAY).checked_add(amount).ok_or(e(err::MATH))?;
+    req!(today <= limit, err::LAUNCH_LIMIT);
+    l[launch::OUT_TODAY..launch::OUT_TODAY + 8].copy_from_slice(&today.to_le_bytes());
+    let total = rd_u64(l, launch::OUT_TOTAL).saturating_add(amount);
+    l[launch::OUT_TOTAL..launch::OUT_TOTAL + 8].copy_from_slice(&total.to_le_bytes());
+    Ok(())
+}
+
+/// Launch a pump.fun coin (`create_v2`) with the vault as creator, authorised by a session
+/// key like a buy: the vault pays the creation rent (at most `budget`, counted against the
+/// key's per-trade and daily limits) through the temp PDA ["wsol", vault]. The dev's first
+/// buy is a normal `session_swap` in the same transaction.
+///
+/// Accounts: 0 session_key (s), 1 relayer (s,w), 2 config, 3 vault (w), 4 session (w),
+/// 5 payer (w, PDA ["wsol", vault]), 6 launch (w, PDA ["launch", mint]), 7 launch_cfg,
+/// 8 system, 9 pump program, 10.. the 16 `create_v2` accounts (user = payer).
+/// Data: payer_bump u8, budget u64, sell_bps u16, no_withdraw u8, create_v2 data.
+fn launch_create(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [sk, relayer, cfg, vault, sess, payer, la, lcfg, _sys, pump_prog] = accs::<10>(a)?;
+    let ra = &a[10..];
+    req!(d.len() >= 12 + 8, err::BAD_INSTRUCTION);
+    let (pbump, budget, sell_bps, no_wd) = (d[0], rd_u64(d, 1), rd_u16(d, 9), d[11]);
+    let cd = &d[12..];
+    req!(sell_bps <= 10_000 && no_wd <= 1, err::BAD_RULES);
+
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    owned(lcfg, pid, DISC_LAUNCH_CFG, launch_cfg::LEN)?;
+    let (s, spent_today) = session_gate(pid, sk, relayer, cfg, vault, sess, ROUTE_PUMP_FUN, pump_prog, budget)?;
+    let now = Clock::get()?.unix_timestamp;
+
+    req!(cd[..8] == pump_create::DISC && ra.len() == pump_create::N_ACCOUNTS, err::LAUNCH_BAD_COIN);
+    req!(ra[pump_create::A_USER].address() == payer.address(), err::LAUNCH_BAD_COIN);
+    for x in ra {
+        req!(!x.owned_by(pid) && x.address() != relayer.address() && x.address() != vault.address(), err::FOREIGN_VAULT_ACCOUNT);
+    }
+
+    let vk = *key(vault);
+    let pb = [pbump];
+    let pseeds = [Seed::from(SEED_WSOL), Seed::from(&vk), Seed::from(&pb)];
+    let s0 = vault.lamports();
+    // Same dance as session_swap: direct move into the still-system-owned PDA, then a
+    // 0-lamport system transfer so the next CPI sees both sides balanced.
+    mv(vault, payer, budget)?;
+    req!(vault.lamports() >= rent_min(vault::LEN)?, err::INSUFFICIENT_FUNDS);
+    sys_transfer(payer, vault, 0, &[Signer::from(&pseeds)])?;
+    route_cpi(pump_prog, ra, cd, &[payer.address()], &[Signer::from(&pseeds)])?;
+
+    // The coin pump just made: its curve (pump enforces ["bonding-curve", mint]) names the
+    // vault as creator, so creator fees accrue to ["creator-vault", vault] in pump.
+    let curve = &ra[pump_create::A_CURVE];
+    req!(curve.owned_by(&Address::new_from_array(PUMP_FUN)), err::LAUNCH_BAD_COIN);
+    let c = data(curve);
+    req!(c.len() >= pump::QUOTE_MINT + 32 && c[..8] == pump::CURVE_DISC, err::LAUNCH_BAD_COIN);
+    req!(rd_32(c, pump_create::CREATOR) == &vk && c[pump_create::MAYHEM] == 0 && c[pump::COMPLETE] == 0, err::LAUNCH_BAD_COIN);
+
+    let mk = *key(&ra[pump_create::A_MINT]);
+    let (addr, bump) = pda(&[SEED_LAUNCH, &mk], pid)?;
+    req!(addr == *la.address(), err::BAD_PDA);
+    let lb = [bump];
+    create_pda_by(payer, &pseeds, la, launch::LEN, pid.as_array(), &[Seed::from(SEED_LAUNCH), Seed::from(&mk), Seed::from(&lb)])?;
+    let l = data_mut(la);
+    l[0] = DISC_LAUNCH;
+    l[launch::BUMP] = bump;
+    l[launch::NO_WITHDRAW] = no_wd;
+    l[launch::SELL_BPS..launch::SELL_BPS + 2].copy_from_slice(&sell_bps.to_le_bytes());
+    l[launch::VAULT..launch::VAULT + 32].copy_from_slice(&vk);
+    l[launch::MINT..launch::MINT + 32].copy_from_slice(&mk);
+    l[launch::CREATED_AT..launch::CREATED_AT + 8].copy_from_slice(&now.to_le_bytes());
+
+    // Unspent budget back; the PDA ends empty.
+    sys_transfer(payer, vault, payer.lamports(), &[Signer::from(&pseeds)])?;
+    req!(payer.lamports() == 0 && payer.data_len() == 0, err::TOKEN_ACCOUNT_TAMPERED);
+    let spent = s0.saturating_sub(vault.lamports());
+    req!(spent <= budget, err::OVERSPENT);
+    let st = spent_today + spent;
+    s[session::SPENT_TODAY..session::SPENT_TODAY + 8].copy_from_slice(&st.to_le_bytes());
+
+    // Mark the vault; it never pays a larger buyback share than the one live at its launches.
+    let bps = rd_u16(data(lcfg), launch_cfg::BPS);
+    let v = data_mut(vault);
+    let cap = if v[vault::LAUNCHES] == 0 { bps } else { bps.min(rd_u16(v, vault::BUYBACK_CAP)) };
+    v[vault::LAUNCHES] = 1;
+    v[vault::BUYBACK_CAP..vault::BUYBACK_CAP + 2].copy_from_slice(&cap.to_le_bytes());
+    Ok(())
+}
+
+/// Tighten a launch's rules (lower the daily limit, lock withdrawals). Never loosens.
+/// The guardian may sign: it can only restrict. [guardian (s), vault, launch (w)]
+/// data: sell_bps u16, no_withdraw u8
+fn launch_tighten(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [g, vault, la] = accs::<3>(a)?;
+    signer(g)?;
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    req!(rd_32(data(vault), vault::GUARDIAN) == key(g), err::UNAUTHORIZED);
+    owned(la, pid, DISC_LAUNCH, launch::LEN)?;
+    req!(d.len() == 3, err::BAD_INSTRUCTION);
+    let l = data_mut(la);
+    req!(rd_32(l, launch::VAULT) == key(vault), err::BAD_ACCOUNT);
+    let (bps, lock) = (rd_u16(d, 0), d[2]);
+    req!(lock <= 1, err::BAD_RULES);
+    req!(bps <= rd_u16(l, launch::SELL_BPS) && lock >= l[launch::NO_WITHDRAW], err::LAUNCH_LOOSEN);
+    l[launch::SELL_BPS..launch::SELL_BPS + 2].copy_from_slice(&bps.to_le_bytes());
+    l[launch::NO_WITHDRAW] = lock;
+    Ok(())
+}
+
+fn buyback_signer<R>(lcfg: &AccountView, f: impl FnOnce(&[Signer]) -> R) -> R {
+    let b = [data(lcfg)[launch_cfg::BUYBACK_BUMP]];
+    let seeds = [Seed::from(SEED_BUYBACK), Seed::from(&b)];
+    f(&[Signer::from(&seeds)])
+}
+
+fn check_buyback(pid: &Address, lcfg: &AccountView, bb: &AccountView) -> ProgramResult {
+    owned(lcfg, pid, DISC_LAUNCH_CFG, launch_cfg::LEN)?;
+    let b = [data(lcfg)[launch_cfg::BUYBACK_BUMP]];
+    let addr = Address::create_program_address(&[SEED_BUYBACK, &b], pid).map_err(|_| e(err::BAD_PDA))?;
+    req!(addr == *bb.address(), err::BAD_PDA);
+    Ok(())
+}
+
+/// Collect the vault's pump.fun creator fees into the vault (pump `collect_creator_fee`,
+/// signed by the vault). The buyback share, min(live share, the vault's launch-time share),
+/// goes to the buyback PDA. Anyone may call: the money only moves to fixed places.
+/// [vault (w), launch_cfg, buyback (w), creator_vault (w), system, event_authority, pump]
+fn launch_claim(pid: &Address, a: &[AccountView]) -> ProgramResult {
+    let [vault, lcfg, bb, cv, sys, ea, pump_prog] = accs::<7>(a)?;
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    check_buyback(pid, lcfg, bb)?;
+    req!(*key(pump_prog) == PUMP_FUN && *key(sys) == SYSTEM_PROGRAM, err::BAD_ROUTE);
+    let v0 = vault.lamports();
+    let metas = [
+        InstructionAccount::writable_signer(vault.address()),
+        InstructionAccount::writable(cv.address()),
+        InstructionAccount::readonly(sys.address()),
+        InstructionAccount::readonly(ea.address()),
+        InstructionAccount::readonly(pump_prog.address()),
+    ];
+    let ix = InstructionView { program_id: pump_prog.address(), data: &pump_create::COLLECT_FEE, accounts: &metas };
+    with_vault_signer(vault, |sg| invoke_signed(&ix, &[vault, cv, sys, ea, pump_prog], sg))?;
+    let got = vault.lamports().checked_sub(v0).ok_or(e(err::OVERSPENT))?;
+    let v = data(vault);
+    let share = if launched(vault) { rd_u16(data(lcfg), launch_cfg::BPS).min(rd_u16(v, vault::BUYBACK_CAP)) } else { 0 };
+    mv(vault, bb, bps(got, share))
+}
+
+/// Admin: create / update the launch config. [admin (s,w), config, launch_cfg (w), buyback (w), system]
+/// data: buyback_bps u16, enshrinc_mint[32] (zero = unchanged; once set it can't change).
+fn launch_admin(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [admin, cfg, lcfg, bb, _sys] = accs::<5>(a)?;
+    signer(admin)?;
+    owned(cfg, pid, DISC_CONFIG, config::LEN)?;
+    req!(rd_32(data(cfg), config::ADMIN) == key(admin), err::UNAUTHORIZED);
+    req!(d.len() == 34, err::BAD_INSTRUCTION);
+    let bps_new = rd_u16(d, 0);
+    req!(bps_new <= MAX_BUYBACK_BPS, err::BAD_RULES);
+    if !lcfg.owned_by(pid) {
+        let (addr, bump) = pda(&[SEED_LAUNCH_CFG], pid)?;
+        req!(addr == *lcfg.address(), err::BAD_PDA);
+        let b = [bump];
+        create_pda(admin, lcfg, launch_cfg::LEN, pid.as_array(), &[Seed::from(SEED_LAUNCH_CFG), Seed::from(&b)])?;
+        let (bba, bbb) = pda(&[SEED_BUYBACK], pid)?;
+        req!(bba == *bb.address(), err::BAD_PDA);
+        let c = data_mut(lcfg);
+        c[0] = DISC_LAUNCH_CFG;
+        c[launch_cfg::BUMP] = bump;
+        c[launch_cfg::BUYBACK_BUMP] = bbb;
+    }
+    check_buyback(pid, lcfg, bb)?;
+    // The buyback PDA is a plain system account; keep it rent-exempt so any share can land.
+    let need = rent_min(0)?;
+    if bb.lamports() < need {
+        sys_transfer(admin, bb, need - bb.lamports(), &[])?;
+    }
+    let c = data_mut(lcfg);
+    c[launch_cfg::BPS..launch_cfg::BPS + 2].copy_from_slice(&bps_new.to_le_bytes());
+    let m = &d[2..34];
+    if m != [0u8; 32] {
+        let cur = rd_32(c, launch_cfg::MINT);
+        req!(*cur == [0u8; 32] || cur == m, err::UNAUTHORIZED);
+        c[launch_cfg::MINT..launch_cfg::MINT + 32].copy_from_slice(m);
+    }
+    Ok(())
+}
+
+/// Buy $ENSHRINC with buyback SOL on pump.fun (curve, native SOL) or PumpSwap (temp wSOL)
+/// and burn every token the buyback account holds. Relayer only; the fill must be within
+/// `BUYBACK_SLIP_BPS` of the venue's reserve price and at least `min_out`.
+///
+/// Accounts: 0 relayer (s,w), 1 config, 2 launch_cfg, 3 buyback (w), 4 bb_wsol (w, PDA
+/// ["buyback_wsol"]), 5 wsol_mint, 6 bb_token (w, owner = buyback), 7 mint (w),
+/// 8 mint token program, 9 SPL Token, 10 system, 11 router, 12.. route accounts.
+/// Data: route u8, amount_in u64, min_out u64, wsol_bump u8, router data.
+fn buyback_burn(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [relayer, cfg, lcfg, bb, bw, wsol_mint, bt, mint, mtp, tp, _sys, router] = accs::<12>(a)?;
+    let ra = &a[12..];
+    req!(d.len() >= 18, err::BAD_INSTRUCTION);
+    let (route, amount_in, min_out, wbump) = (d[0], rd_u64(d, 1), rd_u64(d, 9), d[17]);
+    let rdata = &d[18..];
+    signer(relayer)?;
+    owned(cfg, pid, DISC_CONFIG, config::LEN)?;
+    req!(rd_32(data(cfg), config::RELAYER) == key(relayer), err::UNAUTHORIZED);
+    check_buyback(pid, lcfg, bb)?;
+    let m = key(mint);
+    req!(rd_32(data(lcfg), launch_cfg::MINT) == m && *m != [0u8; 32], err::BAD_MINT);
+    req!(route != ROUTE_JUPITER && route_program(route) == Some(*key(router)), err::ROUTE_NOT_ALLOWED);
+    req!(*key(tp) == TOKEN_PROGRAM && *key(wsol_mint) == WSOL_MINT && mint.owned_by(mtp.address()), err::BAD_ACCOUNT);
+    let bbk = *key(bb);
+    let rent0 = rent_min(0)?;
+    req!(amount_in > 0 && bb.lamports().saturating_sub(rent0) >= amount_in, err::INSUFFICIENT_FUNDS);
+    for x in ra {
+        req!(!x.owned_by(pid) && x.address() != relayer.address(), err::FOREIGN_VAULT_ACCOUNT);
+    }
+    let (sr, tr) = direct_reserves(route, side::BUY, ra, rdata, m, bb, bb)?;
+    let t0 = check_token_acc(bt, m, &bbk)?;
+    let s0 = bb.lamports();
+    let wb = [wbump];
+    let wseeds = [Seed::from(SEED_BUYBACK_WSOL), Seed::from(&wb)];
+    let amm = route == ROUTE_PUMP_SWAP;
+    if amm {
+        // temp wSOL account owned by the buyback PDA, funded with the input + its rent
+        let wrent = rent_min(token_acc::LEN)?;
+        buyback_signer(lcfg, |sg| sys_transfer(bb, bw, amount_in + wrent, sg))?;
+        sys_space_owner(bw, token_acc::LEN, &TOKEN_PROGRAM, &[Signer::from(&wseeds)])?;
+        let mut x = [0u8; 33];
+        x[0] = 18; // InitializeAccount3
+        x[1..].copy_from_slice(&bbk);
+        let metas = [InstructionAccount::writable(bw.address()), InstructionAccount::readonly(wsol_mint.address())];
+        token_cpi(tp, &x, &metas, &[bw, wsol_mint], &[])?;
+    }
+    buyback_signer(lcfg, |sg| route_cpi(router, ra, rdata, &[bb.address()], sg))?;
+    if amm {
+        check_token_acc(bw, &WSOL_MINT, &bbk)?;
+        let metas = [InstructionAccount::writable(bw.address()), InstructionAccount::writable(bb.address()), InstructionAccount::readonly_signer(bb.address())];
+        buyback_signer(lcfg, |sg| token_cpi(tp, &[9], &metas, &[bw, bb, bb], sg))?;
+    }
+    let lost = s0.saturating_sub(bb.lamports());
+    req!(lost <= amount_in && bb.lamports() >= rent0, err::OVERSPENT);
+    let t1 = check_token_acc(bt, m, &bbk)?;
+    let got = t1.saturating_sub(t0);
+    req!(got >= min_out && venue_price_ok(side::BUY, sr, tr, lost, got, BUYBACK_SLIP_BPS), err::SLIPPAGE);
+    // Burn everything the buyback holds.
+    let mut x = [0u8; 9];
+    x[0] = 8; // Burn
+    x[1..].copy_from_slice(&t1.to_le_bytes());
+    let metas = [InstructionAccount::writable(bt.address()), InstructionAccount::writable(mint.address()), InstructionAccount::readonly_signer(bb.address())];
+    buyback_signer(lcfg, |sg| token_cpi(mtp, &x, &metas, &[bt, mint, bb], sg))
 }

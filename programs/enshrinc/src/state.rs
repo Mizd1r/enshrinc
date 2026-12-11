@@ -110,6 +110,12 @@ pub mod ix {
     pub const REVOKE_SESSION: u8 = 10;
     pub const REVOKE_SESSION_GUARDIAN: u8 = 11;
     pub const SESSION_SWAP: u8 = 12;
+    // Enshrinc Launch
+    pub const LAUNCH_CREATE: u8 = 13;
+    pub const LAUNCH_TIGHTEN: u8 = 14;
+    pub const LAUNCH_CLAIM: u8 = 15;
+    pub const LAUNCH_ADMIN: u8 = 16;
+    pub const BUYBACK_BURN: u8 = 17;
 }
 
 /// `SetConfig` field selector.
@@ -141,6 +147,8 @@ pub const DISC_CONFIG: u8 = 1;
 pub const DISC_VAULT: u8 = 2;
 pub const DISC_SIGBUF: u8 = 3;
 pub const DISC_SESSION: u8 = 4;
+pub const DISC_LAUNCH: u8 = 5;
+pub const DISC_LAUNCH_CFG: u8 = 6;
 
 // ---- PDA seeds ----
 pub const SEED_CONFIG: &[u8] = b"config";
@@ -148,6 +156,10 @@ pub const SEED_VAULT: &[u8] = b"vault";
 pub const SEED_SIGBUF: &[u8] = b"sigbuf";
 pub const SEED_SESSION: &[u8] = b"session";
 pub const SEED_WSOL: &[u8] = b"wsol";
+pub const SEED_LAUNCH: &[u8] = b"launch";
+pub const SEED_LAUNCH_CFG: &[u8] = b"launch_cfg";
+pub const SEED_BUYBACK: &[u8] = b"buyback";
+pub const SEED_BUYBACK_WSOL: &[u8] = b"buyback_wsol";
 
 /// Config: [disc, bump, paused, _pad5] admin(8..40) treasury(40..72) relayer(72..104)
 pub mod config {
@@ -160,9 +172,14 @@ pub mod config {
 }
 
 /// Vault: [disc, bump, scheme, sf_shape, sf_depth, _pad3] nonce(8) next_leaf(16) id(24..56)
-/// shrincs_pubkey(56..104) guardian(104..136)
+/// shrincs_pubkey(56..104) guardian(104..136) launches u8 (136) buyback_cap_bps u16 (138..140)
 pub mod vault {
     pub const LEN: usize = 144;
+    /// 1 once the vault has launched a coin through Enshrinc Launch: from then on its
+    /// `session_swap` and `withdraw_spl` carry the mint's launch PDA (see `launch`).
+    pub const LAUNCHES: usize = 136;
+    /// Highest buyback share the dev agreed to at launch (min over the vault's launches).
+    pub const BUYBACK_CAP: usize = 138;
     pub const BUMP: usize = 1;
     pub const SCHEME: usize = 2;
     pub const SF_SHAPE: usize = 3;
@@ -221,6 +238,62 @@ pub mod rules {
     }
 }
 
+// ---------------- Enshrinc Launch ----------------
+
+/// pump.fun `create_v2` (Token-2022 coin): accounts 0 mint (s,w), 2 bonding_curve, 5 user (payer).
+pub mod pump_create {
+    pub const DISC: [u8; 8] = [214, 144, 76, 236, 95, 139, 49, 180];
+    pub const N_ACCOUNTS: usize = 16;
+    pub const A_MINT: usize = 0;
+    pub const A_CURVE: usize = 2;
+    pub const A_USER: usize = 5;
+    /// `BondingCurve.creator` and `is_mayhem_mode` offsets.
+    pub const CREATOR: usize = 49;
+    pub const MAYHEM: usize = 81;
+    /// pump.fun `collect_creator_fee`: creator (w, s), creator_vault (w), system, event_authority, program.
+    pub const COLLECT_FEE: [u8; 8] = [20, 22, 86, 123, 198, 28, 219, 132];
+}
+
+/// Hard cap on the share of a dev's creator fees that buys back $ENSHRINC (50%). The admin
+/// sets the live share below it; a vault never pays more than it agreed to at launch.
+pub const MAX_BUYBACK_BPS: u16 = 5_000;
+/// Worst execution `buyback_burn` accepts vs the venue's reserve price.
+pub const BUYBACK_SLIP_BPS: u16 = 300;
+
+/// Launch: one per coin launched through Enshrinc, PDA ["launch", mint]. The dev's rules
+/// bind only the launching vault and can only be tightened.
+/// [disc, bump, no_withdraw, _pad, sell_bps u16, _pad2] vault(8..40) mint(40..72)
+/// created_at i64 (72) day u64 (80) out_today u64 (88) out_total u64 (96)
+pub mod launch {
+    pub const LEN: usize = 104;
+    pub const BUMP: usize = 1;
+    pub const NO_WITHDRAW: usize = 2;
+    pub const SELL_BPS: usize = 4;
+    pub const VAULT: usize = 8;
+    pub const MINT: usize = 40;
+    pub const CREATED_AT: usize = 72;
+    pub const DAY: usize = 80;
+    pub const OUT_TODAY: usize = 88;
+    pub const OUT_TOTAL: usize = 96;
+}
+
+/// Launch config, PDA ["launch_cfg"], admin-managed.
+/// [disc, bump, buyback_bump, _pad, buyback_bps u16, _pad2] enshrinc_mint(8..40)
+pub mod launch_cfg {
+    pub const LEN: usize = 48;
+    pub const BUMP: usize = 1;
+    pub const BUYBACK_BUMP: usize = 2;
+    pub const BPS: usize = 4;
+    /// $ENSHRINC mint: zero until set, then fixed forever. Buyback SOL accrues meanwhile.
+    pub const MINT: usize = 8;
+}
+
+/// Limit on what the launching vault may move out of its coin per UTC day, as bps of the
+/// mint's current supply. Sells through `session_swap` and (if allowed) withdrawals share it.
+pub fn launch_limit(supply: u64, sell_bps: u16) -> u64 {
+    ((supply as u128 * sell_bps.min(10_000) as u128) / 10_000) as u64
+}
+
 /// SPL Token / Token-2022 account base layout.
 pub mod token_acc {
     pub const LEN: usize = 165;
@@ -268,6 +341,14 @@ pub mod err {
     pub const MATH: u32 = 32;
     /// Direct route: unknown instruction, wrong venue account or unsupported pool/curve.
     pub const BAD_ROUTE: u32 = 33;
+    /// Launch rules: token withdrawals are locked for this coin.
+    pub const LAUNCH_LOCKED: u32 = 34;
+    /// Launch rules: daily sell/withdraw limit reached.
+    pub const LAUNCH_LIMIT: u32 = 35;
+    /// Launch rules can only be tightened.
+    pub const LAUNCH_LOOSEN: u32 = 36;
+    /// Launch: the coin's creator isn't the vault (or the create instruction is wrong).
+    pub const LAUNCH_BAD_COIN: u32 = 37;
 }
 
 /// Vault id = sha256("enshrinc:vault:v1" ‖ pubkey ‖ guardian ‖ shape ‖ depth). Binding all

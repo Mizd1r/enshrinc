@@ -10,6 +10,8 @@
 //! `pda = 1` signs the authority as this program's PDA ["pool", bump] (bump = next byte).
 //! Data may start with an 8-byte discriminator (first byte > 6), which is skipped, so the
 //! same mock can stand in for pump.fun / PumpSwap at their addresses.
+//! Exactly pump.fun `collect_creator_fee` (8 bytes, no ops): moves everything above rent from
+//! account 1 (the creator vault, owned by this program) to account 0, which must sign.
 #![no_std]
 #[cfg(any(target_os = "solana", target_arch = "bpf"))]
 mod p {
@@ -31,6 +33,16 @@ mod p {
         const TOKEN: [u8; 32] = [
             6, 221, 246, 225, 215, 101, 161, 147, 217, 203, 225, 70, 206, 235, 121, 172, 28, 180, 133, 237, 95, 91, 55, 145, 58, 140, 245, 133, 126, 255, 0, 169,
         ];
+        if d == [20, 22, 86, 123, 198, 28, 219, 132] {
+            let (mut c, mut v) = (a[0], a[1]);
+            if !c.is_signer() {
+                return Err(ProgramError::MissingRequiredSignature);
+            }
+            let amt = v.lamports().saturating_sub(890_880);
+            v.set_lamports(v.lamports() - amt);
+            c.set_lamports(c.lamports() + amt);
+            return Ok(());
+        }
         let tp = a.iter().find(|x| *x.address().as_array() == TOKEN).unwrap_or(&a[0]);
         let mut i = if d.first().is_some_and(|&b| b > 6) { 8 } else { 0 };
         while i < d.len() {
