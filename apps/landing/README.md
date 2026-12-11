@@ -10,7 +10,7 @@ Brand on top: accent `#7C42FA`, Syne for display type, logos from `brand/` (copi
 ```bash
 npm install
 npm run dev      # http://127.0.0.1:5190
-npm run build    # -> dist/ (static, serve with nginx)
+npm run build    # -> dist/ (static, serve with nginx): landing + docs (dist/docs/<slug>/) + sitemap.xml
 ```
 
 ## Where things are
@@ -29,3 +29,10 @@ npm run build    # -> dist/ (static, serve with nginx)
 set -a; . ~/.secrets/tailark.env; set +a
 npx shadcn@latest add @tailark/<name>
 ```
+
+## Docs (enshrinc.com/docs)
+
+Built from `docs/user` (the GitBook source) by `scripts/prerender.mjs`: `SUMMARY.md` gives the sidebar, each page is
+Markdown (GitBook `{% hint %}` blocks supported) rendered into `docs.html` with `src/docs/DocsPage.tsx` (same frame,
+header and footer as the landing). Relative `.md` links become `/docs/<slug>/`; a link to a missing page fails the build.
+Production: nginx site `enshrinc-site` on the VPS, see docs/SERVER.md.
