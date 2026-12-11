@@ -25,7 +25,7 @@ export default function DevAccount({ children }: { children: ReactNode }) {
   setAuth(async () => (authed ? `Dev ${user}:${address}` : null));
   const acc: Account = {
     ready: true, authenticated: authed, walletsReady: true, label: new URLSearchParams(location.search).get("devlabel") ?? sessionStorage.getItem("devlabel") ?? user,
-    login: () => { sessionStorage.setItem("devauth", "1"); setAuthed(true); },
+    login: (_o?: unknown) => { sessionStorage.setItem("devauth", "1"); setAuthed(true); },
     logout: async () => { sessionStorage.removeItem("devauth"); setAuthed(false); },
     wallets: authed ? [{
       address,

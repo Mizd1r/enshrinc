@@ -47,25 +47,28 @@ for (const vp of [{ name: "desktop", viewport: { width: 1280, height: 860 } }, {
   await page.goto(URL_, { waitUntil: "domcontentloaded" });
   // /login (the landing page's "Open app") opens the Privy window by itself; elsewhere press Log in
   const direct = /\/login\/?$|[?&]login/.test(URL_);
-  if (!direct) await page.getByRole("button", { name: "Log in" }).click({ timeout: 30_000 });
+  if (!direct) await page.getByRole("button", { name: "Continue with Solana wallet" }).click({ timeout: 30_000 });
   else await page.getByText(/Continue with a wallet/i).first().waitFor({ timeout: 30_000 }).then(() => ok(`${vp.name}: /login opens Privy without a click`, true), () => ok(`${vp.name}: /login opens Privy without a click`, false));
   await page.waitForTimeout(2500);
   const modalText = (await page.locator("body").innerText()).replace(/\s+/g, " ");
   await page.screenshot({ path: `/tmp/enshrinc-shots/live-login-${vp.name}-modal.png` });
   console.log("modal:", modalText.slice(0, 400));
-  ok(`${vp.name}: no Ethereum options`, !/metamask|coinbase wallet|rainbow|ethereum/i.test(modalText));
-  await page.getByText(/Continue with a wallet/i).first().click({ timeout: 15_000 });
+  ok(`${vp.name}: no Ethereum options`, !/metamask|coinbase wallet|rainbow|ethereum|walletconnect|1inch|search through/i.test(modalText));
+  // the login screen's wallet button opens the wallet list directly; /login shows email + "Continue with a wallet"
+  if (await page.getByText(/Continue with a wallet/i).count()) await page.getByText(/Continue with a wallet/i).first().click({ timeout: 15_000 });
   await page.waitForTimeout(1500);
-  console.log("wallets:", (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(-300));
+  const walletsText = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+  console.log("wallets:", walletsText.slice(-300));
+  ok(`${vp.name}: wallet list is Solana-only`, /Phantom/.test(walletsText) && !/metamask|coinbase|rainbow|walletconnect|1inch|search through/i.test(walletsText));
   await page.getByText(/Enshrinc Test Wallet/).first().click({ timeout: 15_000 });
   // Privy asks to sign the SIWS message after connecting
   const signBtn = page.getByRole("button", { name: /sign|confirm|continue/i }).first();
   await signBtn.click({ timeout: 15_000 }).catch(() => {});
-  await page.getByRole("button", { name: "Log in" }).waitFor({ state: "detached", timeout: 45_000 }).catch(() => {});
+  await page.getByRole("button", { name: "Continue with Solana wallet" }).waitFor({ state: "detached", timeout: 45_000 }).catch(() => {});
   await page.waitForTimeout(6000);
   const after = (await page.locator("body").innerText()).replace(/\s+/g, " ");
   await page.screenshot({ path: `/tmp/enshrinc-shots/live-login-${vp.name}.png` });
-  const loggedIn = !(await page.getByRole("button", { name: "Log in" }).count()) && /quantum|wallet|log out|create/i.test(after);
+  const loggedIn = !(await page.getByRole("button", { name: "Continue with Solana wallet" }).count()) && /quantum|wallet|log out|create/i.test(after);
   // a new user lands on wallet creation (24 words), with /login gone from the address bar
   ok(`${vp.name}: new user goes to onboarding`, /Create your quantum-safe wallet/.test(after) && !page.url().includes("/login"), page.url());
   ok(`${vp.name}: real Privy login with ${address.slice(0, 4)}…`, loggedIn, after.slice(0, 200));

@@ -63,7 +63,7 @@ for (const [vi, vp] of VIEWPORTS.entries()) {
   const dest = Keypair.generate();
 
   await page.goto(`${BASE}/?devuser=${user}&devkey=${devkey}`);
-  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("button", { name: "Continue with Solana wallet" }).click();
   let words: string[] = [];
   await step("create wallet: 24 words", async () => {
     await page.getByRole("button", { name: "Create quantum wallet" }).click();
@@ -223,7 +223,7 @@ for (const [vi, vp] of VIEWPORTS.entries()) {
   const p2 = await ctx2.newPage();
   await step("new device: restore with 24 words → same wallet", async () => {
     await p2.goto(`${BASE}/?devuser=${user}&devkey=${devkey}`);
-    await p2.getByRole("button", { name: "Log in" }).click();
+    await p2.getByRole("button", { name: "Continue with Solana wallet" }).click();
     await p2.getByRole("heading", { name: "Restore with your 24 words" }).waitFor();
     await p2.getByLabel("24 words").fill(words.join(" "));
     await p2.getByLabel("Password", { exact: true }).fill("another password");

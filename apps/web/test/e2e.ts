@@ -61,7 +61,7 @@ for (const vp of VIEWPORTS) {
   const closeDialog = async (p: Page = page) => { await p.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click(); await p.getByRole("dialog").waitFor({ state: "detached" }); };
 
   await page.goto(`${BASE}/?devuser=${user}&devkey=${devkey}`);
-  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("button", { name: "Continue with Solana wallet" }).click();
   let words: string[] = [];
   await step("create wallet: 24 words shown once", async () => {
     await page.getByRole("button", { name: "Create quantum wallet" }).click();
@@ -287,7 +287,7 @@ for (const vp of VIEWPORTS) {
   cur = p2;
   await step("new device: restore with 24 words → same wallet", async () => {
     await p2.goto(`${BASE}/?devuser=${user}&devkey=${devkey}`);
-    await p2.getByRole("button", { name: "Log in" }).click();
+    await p2.getByRole("button", { name: "Continue with Solana wallet" }).click();
     await p2.getByRole("heading", { name: "Restore with your 24 words" }).waitFor();
     await p2.getByLabel("24 words").fill(words.slice(0, 23).join(" ") + " " + (words[23] === "zoo" ? "abandon" : "zoo"));
     await p2.getByRole("button", { name: "Continue" }).click();

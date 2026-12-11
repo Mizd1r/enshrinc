@@ -30,7 +30,7 @@ const shot = (n: string) => p.screenshot({ path: `${OUT}/${n}.png` });
 const devkey = bs58.encode(Keypair.generate().secretKey.slice(0, 32));
 
 await p.goto(`${BASE}/?devuser=shots-${Date.now()}&devlabel=Alex&devkey=${devkey}`);
-await p.getByRole("button", { name: "Log in" }).click();
+await p.getByRole("button", { name: "Continue with Solana wallet" }).click();
 await p.getByRole("button", { name: "Create quantum wallet" }).click();
 await p.locator("ol.words li .word").first().waitFor();
 const words = (await p.locator("ol.words li .word").allInnerTexts()).map((t) => t.trim());

@@ -2,6 +2,7 @@
 # Web app on a fresh localnet: throwaway Postgres + validator (mock router at the Jupiter address) +
 # real program deploy + API (DEV_AUTH) on :8787 + the app built with `--mode localnet` on :5174.
 #   bash scripts/web-localnet.sh          # start and keep running (open http://127.0.0.1:5174)
+#   WEB_PORT=5176 bash scripts/web-localnet.sh --e2e   # when :5174 is taken
 #   bash scripts/web-localnet.sh --e2e    # run the browser e2e (desktop + phone) and exit
 #   bash scripts/web-localnet.sh --admin-e2e   # admin panel browser e2e and exit
 set -euo pipefail
@@ -37,15 +38,15 @@ PIDS="$PIDS $!"
 until [ -f /tmp/enshrinc-web-localnet.json ]; do sleep 1; kill -0 $! 2>/dev/null || { cat /tmp/enshrinc-web-api.log; exit 1; }; done
 
 (cd apps/web && node scripts/copy-wasm.mjs && npx vite build --mode localnet --outDir dist-localnet >/tmp/enshrinc-web-build.log 2>&1)
-(cd apps/web && npx vite preview --mode localnet --outDir dist-localnet --port 5174 --strictPort >/tmp/enshrinc-web-preview.log 2>&1) &
+(cd apps/web && npx vite preview --mode localnet --outDir dist-localnet --port "${WEB_PORT:-5174}" --strictPort >/tmp/enshrinc-web-preview.log 2>&1) &
 PIDS="$PIDS $!"
-until curl -sf http://127.0.0.1:5174 >/dev/null; do sleep 1; done
-echo "app: http://127.0.0.1:5174  api: http://127.0.0.1:8787  admin: http://127.0.0.1:8787/ctl-localnet-e2e-0001/"
+until curl -sf http://127.0.0.1:${WEB_PORT:-5174} >/dev/null; do sleep 1; done
+echo "app: http://127.0.0.1:${WEB_PORT:-5174}  api: http://127.0.0.1:8787  admin: http://127.0.0.1:8787/ctl-localnet-e2e-0001/"
 
 if [ "${1:-}" = "--e2e" ]; then
-  node apps/web/test/e2e.ts http://127.0.0.1:5174
+  node apps/web/test/e2e.ts http://127.0.0.1:${WEB_PORT:-5174}
 elif [ "${1:-}" = "--admin-e2e" ]; then
-  node apps/admin/test/e2e.ts http://127.0.0.1:5174
+  node apps/admin/test/e2e.ts http://127.0.0.1:${WEB_PORT:-5174}
 else
   wait
 fi

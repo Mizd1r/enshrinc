@@ -17,9 +17,9 @@ for (const vp of [{ name: "desktop", viewport: { width: 1280, height: 860 } }, {
   page.on("console", (m) => { if (m.type() === "error") (/Content Security Policy|CSP/i.test(m.text()) ? csp : errs).push(m.text().slice(0, 200)); });
   const t0 = Date.now();
   await page.goto(URL_, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Log in" }).waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Continue with Solana wallet" }).waitFor({ timeout: 30_000 });
   ok(`${vp.name}: login screen in ${Date.now() - t0} ms`, true);
-  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("button", { name: "Continue with Solana wallet" }).click();
   const modal = page.locator("#privy-modal-content, [id^=privy-dialog], div[role=dialog]").first();
   await modal.waitFor({ timeout: 20_000 }).catch(() => {});
   await page.waitForTimeout(2500);

@@ -1,35 +1,102 @@
-/* Login: one button, Privy with email + Solana wallets. Also the first paint while the Privy SDK
-   loads, so the page looks ready at once and nothing shifts when Privy is ready. */
-import { RiArrowRightLine, RiShieldCheckLine } from "@remixicon/react";
-import { AuthFrame } from "../ui/frame.tsx";
+/* Login: layout of the Tailark "sign-up-1" block (form in the left two thirds, proof panel on the
+   right), in Enshrinc colours. Every way in opens Privy: a Solana wallet or an email code.
+   Also the first paint while the Privy SDK loads (prerendered into index.html), so it must not
+   depend on Privy and must look the same before and after hydration. */
+import { useState, type FormEvent } from "react";
+import { RiWallet3Line } from "@remixicon/react";
 import { Mark } from "../ui/mark.tsx";
+import { DOCS_URL, GITHUB_URL } from "../lib/router.ts";
+
+export type LoginOpts = { method: "wallet" } | { method: "email"; email?: string };
 
 /** A returning user (Privy session in storage) sees a splash instead of a login flash. */
 export const hasSession = () => { try { return !!localStorage.getItem("privy:token") || sessionStorage.getItem("devauth") === "1"; } catch { return false; } };
 
-export function Login({ onLogin }: { onLogin: (() => void) | null }) {
+const btn = "inline-flex h-9 w-full shrink-0 cursor-pointer select-none items-center justify-center gap-2 whitespace-nowrap rounded-md px-4 py-2 text-sm font-medium transition-transform duration-200 focus-visible:outline-none active:scale-98 disabled:cursor-wait disabled:opacity-70 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0";
+
+function Spinner() {
+  return <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-current/30 border-t-current" />;
+}
+
+export function Login({ onLogin }: { onLogin: ((o?: LoginOpts) => void) | null }) {
+  const [email, setEmail] = useState("");
+  const busy = !onLogin;
+  const submit = (e: FormEvent) => { e.preventDefault(); onLogin?.({ method: "email", email: email.trim() || undefined }); };
   return (
-    <AuthFrame side={
-      <>
-        <Mark className="mb-auto mt-10 size-24 self-center text-white/90 drop-shadow-[0_0_40px_rgba(242,232,252,.5)]" />
-        <p className="font-display text-[44px] font-semibold leading-[1.05]">A wallet a quantum computer can’t open.</p>
-        <p className="mt-4 max-w-md text-headline-regular text-white/80">Withdrawals need a SHRINCS signature made in your browser. Session keys trade, but can never withdraw.</p>
-      </>
-    }>
-      <div>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-100 px-3 py-1 text-caption-1-semibold text-accent-700"><RiShieldCheckLine className="size-4" />Quantum-safe wallet</span>
-        <h1 className="font-display mt-5 text-[44px] font-semibold leading-[1.05] tracking-[-0.02em] text-text-primary">Log in</h1>
-        <p className="mt-3 text-[19px] text-text-secondary">The first SHRINCS platform on Solana.</p>
-        <button type="button" onClick={onLogin ?? undefined} disabled={!onLogin} aria-busy={!onLogin || undefined}
-          className="mt-10 flex h-16 w-full items-center justify-center gap-2 rounded-full bg-accent-500 text-[18px] text-white transition-colors duration-150 hover:bg-accent-600 disabled:cursor-wait disabled:opacity-80">
-          {onLogin ? <>Log in <RiArrowRightLine className="size-5" /></> : <><span aria-hidden className="size-5 animate-spin rounded-full border-2 border-white/40 border-t-white" />Log in</>}
-        </button>
-        <ul className="mt-10 flex flex-col gap-3 text-body-regular text-text-secondary">
-          {["Your login only identifies you. Money never moves through it.", "Your 24 words never leave this browser.", "Network fees for withdrawals and trades are paid by Enshrinc."].map((t) => (
-            <li key={t} className="flex gap-3"><span className="mt-2 size-1.5 shrink-0 rounded-full bg-accent-500" />{t}</li>
-          ))}
-        </ul>
+    <div className="login-bg relative isolate min-h-dvh overflow-hidden bg-[#000004] text-white selection:bg-[#7C42FA]/40">
+      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
+        <div className="login-glow login-glow-a" />
+        <div className="login-glow login-glow-b" />
       </div>
-    </AuthFrame>
+      <main className="grid min-h-dvh lg:grid-cols-3">
+        <div className="flex flex-col items-center justify-center p-6 lg:col-span-2">
+          <div className="m-auto w-full max-w-xs">
+            <a href="https://enshrinc.com" aria-label="Enshrinc home" className="-ml-0.5 flex h-10 w-fit items-center gap-2.5">
+              <Mark className="size-7 text-[#9D6BFF] drop-shadow-[0_0_14px_rgba(124,66,250,.7)]" />
+              <span className="font-display text-[22px] font-semibold tracking-[-0.01em]">Enshrinc</span>
+            </a>
+            <div className="mb-10 mt-6 space-y-2">
+              <h1 className="font-display text-xl font-semibold">The first SHRINCS platform on Solana</h1>
+              <p className="text-sm text-white/65">A quantum-safe wallet: money moves only with a SHRINCS signature made in your browser.</p>
+            </div>
+            <div className="space-y-5">
+              <div className="space-y-3">
+                <button type="button" onClick={() => onLogin?.({ method: "wallet" })} disabled={busy} aria-busy={busy || undefined}
+                  className={`${btn} border border-transparent bg-white/[0.06] text-white shadow-sm shadow-black/10 ring-1 ring-white/15 hover:bg-white/10 focus-visible:ring-white/50`}>
+                  {busy ? <Spinner /> : <img src="/sol.svg" alt="" width={16} height={16} className="size-4" />}Continue with Solana wallet
+                </button>
+                <p className="flex items-center justify-center gap-1.5 text-xs text-white/50"><RiWallet3Line className="size-3.5" />Phantom, Solflare, Backpack and other Solana wallets</p>
+              </div>
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-3">
+                <div className="h-px bg-white/10" />
+                <div className="text-center text-sm text-white/60">or</div>
+                <div className="h-px bg-white/10" />
+              </div>
+              <form className="space-y-5" onSubmit={submit}>
+                <div className="space-y-2.5">
+                  <label htmlFor="email" className="block select-none text-sm font-medium leading-none">Email</label>
+                  <input id="email" type="email" autoComplete="email" placeholder="Enter your email" value={email} onChange={(e) => setEmail(e.target.value)}
+                    className="flex h-9 w-full min-w-0 rounded-md border border-transparent bg-white/5 px-3 py-1 text-base text-white shadow-sm outline-none ring-1 ring-white/10 transition-[color,box-shadow] placeholder:text-white/40 focus-visible:border-white/25 focus-visible:ring-[3px] focus-visible:ring-[#7C42FA]/45 md:text-sm" />
+                </div>
+                <button type="submit" disabled={busy} aria-busy={busy || undefined}
+                  className={`${btn} border-[0.5px] border-white/10 bg-[#7C42FA] text-white shadow-md shadow-black/15 ring-1 ring-[#6a2ff0] text-shadow-sm hover:bg-[#7C42FA]/90 focus-visible:ring-white [&_svg]:drop-shadow-sm`}>
+                  {busy && <Spinner />}Continue with Email
+                </button>
+              </form>
+              <div className="pt-5 text-sm text-white/60">New here? <span className="font-medium text-white">The same buttons sign you up.</span></div>
+            </div>
+          </div>
+          <div className="mx-auto mt-auto w-full max-w-5xl pt-6">
+            <div className="mx-auto flex max-w-xs items-center gap-6">
+              <a className="text-sm text-white/60 hover:text-white" href={DOCS_URL} target="_blank" rel="noopener noreferrer">User guide</a>
+              <a className="text-sm text-white/60 hover:text-white" href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
+              <a className="text-sm text-white/60 hover:text-white" href="https://enshrinc.com">enshrinc.com</a>
+            </div>
+          </div>
+        </div>
+        <div className="h-full py-6 pr-6 max-lg:hidden">
+          <div className="relative grid h-full grid-rows-[1fr_auto] gap-32 overflow-hidden rounded-2xl bg-white/[0.02] p-12 inset-ring inset-ring-white/10">
+            <div aria-hidden className="login-panel-glow absolute inset-0 mt-auto h-[480px] rounded-2xl" />
+            <div className="relative mx-auto flex max-w-xs flex-col justify-center">
+              <div className="space-y-6">
+                <p className="text-balance text-center text-lg text-white">Withdrawals need a SHRINCS signature made in your browser. A quantum computer can’t forge it.</p>
+                <div className="space-y-3">
+                  <div className="relative mx-auto grid size-8 place-items-center rounded-full bg-[#7C42FA]/20 before:absolute before:inset-0 before:rounded-full before:border before:border-white/25">
+                    <Mark className="size-4 text-white" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-balance text-center text-sm text-white">Quantum-safe wallet</p>
+                    <p className="text-balance text-center text-xs text-white/65">Session keys trade, but can never withdraw</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="relative mx-auto mt-4 flex max-w-xs flex-wrap justify-center gap-x-12 gap-y-10 pb-4 font-display text-lg font-semibold text-white/75 *:w-fit">
+              <span>Solana</span><span>Jupiter</span><span>pump.fun</span><span>Phantom</span><span>Solflare</span>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
   );
 }

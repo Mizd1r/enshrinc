@@ -14,7 +14,7 @@ for (const vp of [{ name: "desktop", viewport: { width: 1440, height: 900 } }, {
   await ctx.addInitScript(() => localStorage.setItem("enshrinc.theme", "dark"));
   const p = await ctx.newPage();
   await p.goto(`${BASE}/?devuser=dark-${Date.now()}&devlabel=Alex&devkey=${bs58.encode(Keypair.generate().secretKey.slice(0, 32))}`);
-  await p.getByRole("button", { name: "Log in" }).click();
+  await p.getByRole("button", { name: "Continue with Solana wallet" }).click();
   await p.screenshot({ path: `${OUT}/${vp.name}-onboarding.png` });
   await p.getByRole("button", { name: "Create quantum wallet" }).click();
   await p.locator("ol.words li .word").first().waitFor();

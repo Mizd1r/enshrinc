@@ -1,13 +1,16 @@
 // Privy is login only: no money moves through it. Solana-only, with an embedded Solana wallet
 // created on login; that wallet is the vault guardian (revoke keys, co-sign slot reservations).
 import { useEffect, useMemo, type ReactNode } from "react";
-import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
+import { PrivyProvider, usePrivy, type WalletListEntry } from "@privy-io/react-auth";
 import { toSolanaWalletConnectors, useWallets, useSignTransaction } from "@privy-io/react-auth/solana";
 import { AccountCtx, type Account } from "./account.tsx";
 import { setAuth } from "./api.ts";
+import type { LoginOpts } from "../screens/login.tsx";
 
 const APP_ID = import.meta.env.VITE_PRIVY_APP_ID as string;
 const connectors = toSolanaWalletConnectors({ shouldAutoConnect: true });
+/** Installed Solana wallets first (wallet-standard), then the big three (install / mobile deep link). */
+const SOLANA_WALLETS: WalletListEntry[] = ["detected_solana_wallets", "phantom", "solflare", "backpack"];
 
 function Bridge({ children }: { children: ReactNode }) {
   const { ready, authenticated, login, logout, getAccessToken, user } = usePrivy();
@@ -17,7 +20,8 @@ function Bridge({ children }: { children: ReactNode }) {
   const acc = useMemo<Account>(() => {
     const ws = [...wallets].sort((a, b) => Number(b.standardWallet?.name === "Privy") - Number(a.standardWallet?.name === "Privy"));
     return {
-      ready, authenticated, login: () => login(), logout: () => logout(), walletsReady,
+      ready, authenticated,
+      login: (o?: LoginOpts) => login(!o ? undefined : o.method === "wallet" ? { loginMethods: ["wallet"], walletChainType: "solana-only" } : { loginMethods: ["email"], prefill: o.email ? { type: "email", value: o.email } : undefined }), logout: () => logout(), walletsReady,
       label: user?.email?.address ?? user?.google?.email ?? user?.twitter?.username ?? (user?.wallet?.address ? `${user.wallet.address.slice(0, 4)}…${user.wallet.address.slice(-4)}` : null),
       wallets: ws.map((w) => ({
         address: w.address,
@@ -40,9 +44,15 @@ export default function PrivyAccount({ children }: { children: ReactNode }) {
     <PrivyProvider
       appId={APP_ID}
       config={{
-        appearance: { theme: document.documentElement.classList.contains("dark") ? "dark" : "light", accentColor: "#7C42FA", walletChainType: "solana-only", logo: "/logo.svg", landingHeader: "Log in to Enshrinc" },
+        loginMethods: ["email", "wallet"],
+        // Solana only. Without an explicit walletList Privy shows the WalletConnect explorer
+        // (~180 mostly-EVM wallets: 1inch, MetaMask, …) even in solana-only mode.
+        appearance: {
+          theme: document.documentElement.classList.contains("dark") ? "dark" : "light", accentColor: "#7C42FA", logo: "/logo.svg", landingHeader: "Log in to Enshrinc",
+          walletChainType: "solana-only", walletList: SOLANA_WALLETS, showWalletLoginFirst: false,
+        },
         embeddedWallets: { solana: { createOnLogin: "all-users" }, ethereum: { createOnLogin: "off" } },
-        externalWallets: { solana: { connectors } },
+        externalWallets: { solana: { connectors }, walletConnect: { enabled: false } },
       }}
     >
       <Bridge>{children}</Bridge>

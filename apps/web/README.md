@@ -13,7 +13,7 @@ light by default with a dark theme switch.
 | `src/lib/actions.ts` | Owner actions: the browser rebuilds the signed bytes itself, never signs a stateful slot twice (`minLeaf` + on-chain check), Privy co-signs only the checked slot reservation. |
 | `src/lib/txcheck.ts` | Checks every server-built transaction before any key signs it (fee payer, read-only signer, exact instruction, amounts). |
 | `src/lib/sessions.ts` | Session keys (ed25519), encrypted with a non-extractable device key. |
-| `src/lib/privy.tsx` | Privy login: Solana only (`walletChainType: 'solana-only'`), embedded Solana wallet created on login, EVM off. |
+| `src/lib/privy.tsx` | Privy login: email + Solana wallets only (`walletChainType: 'solana-only'`, explicit `walletList` Phantom/Solflare/Backpack + detected Solana wallets, WalletConnect off), embedded Solana wallet created on login, EVM off. |
 | `src/screens/*` | One chunk per screen: Home (balance, assets, allocation, activity, positions), Trade (CA/search, token card, market-cap chart, Buy/Sell with key rules explained, positions, your trades), Keys (Safe/Degen/Custom wizard, revoke with SHRINCS or Privy, reveal/copy, import), History (filters, Load more, CSV), Tier, Security, Login, Onboarding, Launch + public coin page; Lend and Stealth previews (only when their feature flag is on). |
 | `src/ui/` | `frame.tsx` (first paint: auth frame, splash), `shell.tsx` (header, phone tab bar, banners, footer), `flows.tsx` (Receive, Send, Unlock, SHRINCS signing stepper), `kit.tsx`. |
 | `components/`, `styles/`, `utils/` | BoardUI components and tokens actually used (copied from `apps/dashboard`). |
@@ -43,3 +43,5 @@ Build settings are in `.env` / `.env.localnet` (public values only; the CSP `con
 to wallet creation, a user with a wallet to the dashboard (or "Restore with 24 words" on a new device), a logged-in user
 straight to the dashboard. The production build prerenders the login screen into `index.html`
 (`src/entry-login.tsx`, `scripts/prerender-login.mjs`); `public/boot.js` hides it for returning users.
+The login screen follows the Tailark `sign-up-1` layout on a dark brand gradient (pure CSS, `.login-*` in `src/app.css`):
+"Continue with Solana wallet" opens Privy's wallet list, the email form opens Privy's email code with the address prefilled.

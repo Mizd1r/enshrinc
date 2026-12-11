@@ -64,7 +64,7 @@ for (const vp of VIEWPORTS) {
 
   // ---- onboarding (same flow as e2e.ts) ----
   await page.goto(`${BASE}/?devuser=${user}&devkey=${devkey}`);
-  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("button", { name: "Continue with Solana wallet" }).click();
   let vault = "";
   await step("onboarding: new SHRINCS wallet", async () => {
     await page.getByRole("button", { name: "Create quantum wallet" }).click();
@@ -169,7 +169,7 @@ for (const vp of VIEWPORTS) {
     const p2 = await c2.newPage();
     await p2.goto(`${BASE}/c/${mint}`);
     await p2.getByText("dev wallet is enshrinc'd").first().waitFor();
-    const loginShown = await p2.getByRole("button", { name: "Log in" }).count();
+    const loginShown = await p2.getByRole("button", { name: "Continue with Solana wallet" }).count();
     await c2.close();
     return loginShown === 0;
   });
@@ -218,7 +218,7 @@ await setFeature("off");
   const page = await ctx.newPage();
   await step("switched OFF again: coin page link shows the normal login, no coin", async () => {
     await page.goto(`${BASE}/c/${Keypair.generate().publicKey}`);
-    await page.getByRole("button", { name: "Log in" }).waitFor();
+    await page.getByRole("button", { name: "Continue with Solana wallet" }).waitFor();
     return (await page.getByText("enshrinc'd").count()) === 0;
   });
   await ctx.close();
