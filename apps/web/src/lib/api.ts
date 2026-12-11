@@ -171,6 +171,11 @@ export const api = {
     create: (b: NewOrder) => call<Order>("POST", "/v1/orders", b),
     cancel: (id: string) => call<Order>("POST", `/v1/orders/${id}/cancel`),
   },
+  tg: {
+    links: (vault: string) => call<{ bot: string | null; chats: { key: string; username: string | null; since: string }[] }>("GET", `/v1/tg/links/${vault}`),
+    link: (vault: string, sessionKey: string) => call<{ url: string; expiresInSec: number }>("POST", "/v1/tg/link", { vault, sessionKey }),
+    unlink: (vault: string) => call<{ ok: boolean; removed: number }>("POST", "/v1/tg/unlink", { vault }),
+  },
   lend: {
     traders: (sort?: string) => call<{ items: TraderRow[] }>("GET", `/v1/lend/traders${q({ sort })}`, undefined, { auth: false }),
     trader: (handle: string) => call<{ trader: TraderRow; mandates: PublicMandate[] }>("GET", `/v1/lend/traders/${encodeURIComponent(handle)}`, undefined, { auth: false }),

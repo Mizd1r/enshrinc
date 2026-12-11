@@ -340,24 +340,51 @@ export function TrustedKeys() {
   const { keys, reload } = useTrustedKeys();
   const { local } = useSessions();
   const [busy, setBusy] = useState<string | null>(null);
+  const tgOn = !!w.cfg.features.tgbot;
+  const [tg, setTg] = useState<{ bot: string | null; chats: { key: string; username: string | null }[] } | null>(null);
+  const [tgLink, setTgLink] = useState<{ key: string; url: string } | null>(null);
+  const reloadTg = useCallback(() => { if (tgOn) api.tg.links(w.vault!.address).then(setTg, () => setTg(null)); }, [tgOn, w.vault]);
+  useEffect(() => { reloadTg(); }, [reloadTg]);
   if (!keys?.length) return null;
   const forget = async (k: string) => {
-    if (!confirm("Remove this key from the server? Its open orders are cancelled. The key keeps working in this browser.")) return;
+    if (!confirm("Remove this key from the server? Its open orders are cancelled and Telegram chats using it are disconnected. The key keeps working in this browser.")) return;
     setBusy(k);
-    try { await api.orders.forgetKey(w.vault!.address, k); toast.success("Key removed from the server; its orders are cancelled."); await reload(); } catch (e) { toast.error(errorText(e)); } finally { setBusy(null); }
+    try { await api.orders.forgetKey(w.vault!.address, k); toast.success("Key removed from the server; its orders are cancelled."); await reload(); reloadTg(); } catch (e) { toast.error(errorText(e)); } finally { setBusy(null); }
+  };
+  const connect = async (k: string) => {
+    setBusy(k);
+    try { const r = await api.tg.link(w.vault!.address, k); setTgLink({ key: k, url: r.url }); } catch (e) { toast.error(errorText(e)); } finally { setBusy(null); }
+  };
+  const disconnect = async () => {
+    if (!confirm("Disconnect Telegram? The chat can no longer trade.")) return;
+    try { await api.tg.unlink(w.vault!.address); toast.success("Telegram disconnected."); setTgLink(null); reloadTg(); } catch (e) { toast.error(errorText(e)); }
   };
   return (
     <Callout tone="info">
-      <p className="text-body-medium">Keys used for orders</p>
-      <p className="mt-0.5">The server keeps a sealed copy of these keys to fill your orders. They trade only under their rules and can never withdraw.</p>
+      <p className="text-body-medium">Keys used for orders{tgOn ? " and Telegram" : ""}</p>
+      <p className="mt-0.5">The server keeps a sealed copy of these keys to fill your orders{tgOn ? " and trade from Telegram" : ""}. They trade only under their rules and can never withdraw.</p>
       <ul className="mt-2 flex flex-col gap-1.5">
-        {keys.map((k) => (
-          <li key={k} className="flex items-center justify-between gap-2">
-            <span className="flex min-w-0 items-center gap-1.5"><RiKey2Line className="size-4 shrink-0" /><span className="truncate">{local.find((l) => l.pubkey === k)?.label ?? short(k)}</span></span>
-            <button type="button" disabled={busy === k} onClick={() => void forget(k)} className="shrink-0 underline underline-offset-2 disabled:opacity-50">{busy === k ? "Removing…" : "Remove from server"}</button>
-          </li>
-        ))}
+        {keys.map((k) => {
+          const chat = tg?.chats.find((c) => c.key === k);
+          return (
+            <li key={k} className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5"><RiKey2Line className="size-4 shrink-0" /><span className="truncate">{local.find((l) => l.pubkey === k)?.label ?? short(k)}</span>
+                {chat && <span className="shrink-0 text-xs opacity-80">· Telegram{chat.username ? ` @${chat.username}` : ""}</span>}</span>
+              <span className="flex shrink-0 items-center gap-3">
+                {tgOn && tg?.bot && !chat && <button type="button" disabled={busy === k} onClick={() => void connect(k)} className="underline underline-offset-2 disabled:opacity-50">Connect Telegram</button>}
+                <button type="button" disabled={busy === k} onClick={() => void forget(k)} className="underline underline-offset-2 disabled:opacity-50">{busy === k ? "Working…" : "Remove from server"}</button>
+              </span>
+            </li>
+          );
+        })}
       </ul>
+      {tgLink && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <a href={tgLink.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium underline underline-offset-2">Open Telegram to finish <RiExternalLinkLine className="size-4" /></a>
+          <span className="text-xs opacity-80">The link works once, for 10 minutes. The bot can trade with this key but can't withdraw.</span>
+        </div>
+      )}
+      {tgOn && !!tg?.chats.length && <button type="button" onClick={() => void disconnect()} className="mt-2 underline underline-offset-2">Disconnect Telegram</button>}
     </Callout>
   );
 }

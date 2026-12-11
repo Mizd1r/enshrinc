@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/main.ts",
-    "test": "node --test test/unit.test.ts",
+    "test": "node --test test/unit.test.ts test/tgbot.test.ts",
     "test:localnet": "bash ../../scripts/api-localnet.sh",
     "openapi": "node src/openapi-export.ts",
     "hash-password": "node src/hash-password.ts"

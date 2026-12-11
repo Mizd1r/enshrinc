@@ -157,6 +157,11 @@ const MIGRATIONS: string[] = [
      expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
    CREATE INDEX orders_active ON orders(mint) WHERE status = 'active';
    CREATE INDEX orders_vault ON orders(vault, created_at DESC);`,
+  // 7: Telegram bot: a private chat linked to one vault and one trusted session key (order_keys)
+  `CREATE TABLE tg_links (
+     chat_id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), vault TEXT NOT NULL REFERENCES vaults(address),
+     session_key TEXT NOT NULL, username TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+   CREATE INDEX tg_links_vault ON tg_links(vault);`,
 ];
 
 export async function connectDb(url: string): Promise<Db> {

@@ -20,6 +20,7 @@ import * as Lend from "./lend.ts";
 import * as St from "./stealth.ts";
 import * as Ord from "./orders.ts";
 import * as Sc from "./scan.ts";
+import * as Tg from "./tgbot.ts";
 import { requireFeature } from "./admin.ts";
 import { tokenChart, CHART_RANGES, type ChartRange } from "./chart.ts";
 import { WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
@@ -521,7 +522,21 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
   app.post("/v1/orders/:id/cancel", { onRequest: ordersOn, schema: OH("Cancel an active order", { params: strict({ id: str() }, ["id"]) }) },
     async (req) => Ord.cancel(c, await auth(req), (req.params as any).id));
 
+  // ---------------- Telegram trading bot (hidden update) ----------------
+  const tgOn = (req: FastifyRequest) => requireFeature(c, req, "tgbot");
+  app.get("/v1/tg/links/:address", { onRequest: tgOn, schema: OH("Telegram chats linked to this vault, and the bot's username", { params: vaultParam }) },
+    async (req) => Tg.linksOf(c, await auth(req), (req.params as any).address));
+  app.post("/v1/tg/link", { onRequest: tgOn, schema: OH("One-time t.me link (10 min) that connects a Telegram chat to this vault and a session key already trusted for orders", { body: strict({ vault: b58(), sessionKey: b58() }, ["vault", "sessionKey"]) }) },
+    async (req) => Tg.createLink(c, await auth(req), req.body as any));
+  app.post("/v1/tg/unlink", { onRequest: tgOn, schema: OH("Disconnect every Telegram chat of this vault", { body: strict({ vault: b58() }, ["vault"]) }) },
+    async (req) => Tg.unlink(c, await auth(req), req.body as any));
+
   // ---------------- hooks ----------------
+  app.post("/v1/hooks/telegram", { config: { rateLimit: false }, schema: { tags: ["hooks"], hide: true } }, async (req, reply) => {
+    if (!c.env.tgBotToken || !Tg.secretOk(Tg.webhookSecret(c.env.tgBotToken, c.env.tgWebhookSecret), req.headers["x-telegram-bot-api-secret-token"])) return reply.status(401).send({ error: "unauthorized", message: "bad secret" });
+    Tg.onUpdate(c, req.body);
+    return { ok: true };
+  });
   app.post("/v1/hooks/helius", { schema: { tags: ["hooks"], summary: "Helius webhook: re-index touched vaults", hide: true } }, async (req, reply) => {
     const secret = c.env.heliusWebhookSecret;
     const got = String(req.headers.authorization ?? "");

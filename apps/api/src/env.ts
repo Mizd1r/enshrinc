@@ -37,6 +37,10 @@ export interface Env {
   /** On-chain Config admin key (only used for set_config PAUSED from the panel). */
   adminSecret: Uint8Array | null;
   telegramBotToken: string;
+  /** Trading bot (hidden update "tgbot"): its own bot, not the alerts one. Empty = bot off. */
+  tgBotToken: string;
+  /** Secret Telegram sends with every webhook call; default derived from the token. */
+  tgWebhookSecret: string;
   adminStaticDir: string;
   /** Enshrinc Launch: address lookup table with the static create/buy accounts (scripts/launch-lut.ts). */
   launchLut: string | null;
@@ -74,6 +78,8 @@ export function loadEnv(over: Partial<Env> = {}): Env {
     adminPasswordHash: e.ADMIN_PASSWORD_HASH ?? "",
     adminSecret: e.ADMIN_KEYPAIR_PATH ? Uint8Array.from(JSON.parse(readFileSync(e.ADMIN_KEYPAIR_PATH, "utf8"))) : null,
     telegramBotToken: e.TELEGRAM_BOT_TOKEN ?? "",
+    tgBotToken: e.TG_BOT_TOKEN ?? "",
+    tgWebhookSecret: e.TG_WEBHOOK_SECRET ?? "",
     adminStaticDir: e.ADMIN_STATIC_DIR ?? new URL("../../admin/dist", import.meta.url).pathname,
     launchLut: e.LAUNCH_LUT || null,
     publicApiUrl: (e.API_PUBLIC_URL ?? "https://api.enshrinc.com").replace(/\/$/, ""),

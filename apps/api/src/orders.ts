@@ -166,6 +166,8 @@ export interface WorkerDeps {
   /** false while trading is paused or the update is off: nothing fires. */
   enabled(): Promise<boolean>;
   log(source: string, e: unknown): Promise<void>;
+  /** Told about every order that filled or failed for good (Telegram notifications). */
+  notify?(o: Order, r: { filled: FillResult; price: number } | { failed: string }): Promise<void>;
   now?: () => number;
 }
 
@@ -192,12 +194,14 @@ export async function tick(d: WorkerDeps): Promise<string[]> {
       await d.store.update(o.id, { status: "filled", signature: r.signature, inAmount: r.inAmount, outAmount: r.outAmount, fillPrice: price, error: null });
       if (o.groupId) { doneGroups.add(o.groupId); await d.store.cancelGroup(o.groupId, o.id); }
       filled.push(o.id);
+      await d.notify?.(o, { filled: r, price }).catch(() => {});
     } catch (e) {
       const msg = String((e as Error)?.message ?? e).slice(0, 300);
       if (e instanceof ApiError && e.code === "paused") { await d.store.update(o.id, { status: "active" }); continue; }
       const attempts = o.attempts + 1;
       if (isPermanent(e) || attempts >= MAX_ATTEMPTS) {
         await d.store.update(o.id, { status: "failed", attempts, error: msg });
+        await d.notify?.(o, { failed: msg }).catch(() => {});
         if (e instanceof ApiError && (e.code === "key_missing" || (e.code === "not_found" && /Session key/.test(msg)) || (e.code === "rule_violation" && e.details.rule === "expired")))
           await d.store.failKey(o.vault, o.sessionKey, msg);
       } else {
@@ -210,7 +214,7 @@ export async function tick(d: WorkerDeps): Promise<string[]> {
 }
 
 /** Raw token units of `mint` the vault holds (its own accounts + Stealth sub-wallets). */
-async function holding(c: Ctx, vault: string, mint: string): Promise<bigint> {
+export async function holding(c: Ctx, vault: string, mint: string): Promise<bigint> {
   const r = await c.chain.conn.getParsedTokenAccountsByOwner(new PublicKey(vault), { mint: new PublicKey(mint) }, "confirmed");
   let n = r.value.reduce((a, x) => a + BigInt(x.account.data.parsed?.info?.tokenAmount?.amount ?? 0), 0n);
   const St = await import("./stealth.ts");
@@ -218,43 +222,52 @@ async function holding(c: Ctx, vault: string, mint: string): Promise<bigint> {
   return n;
 }
 
-async function userById(c: Ctx, id: number): Promise<User> {
+export async function userById(c: Ctx, id: number): Promise<User> {
   const { rows } = await c.db.query("SELECT * FROM users WHERE id = $1", [id]);
   const o = rows[0];
   if (!o) throw notFound("User not found");
   return { id: Number(o.id), did: o.privy_did, wallet: o.wallet, wallets: o.wallet ? [o.wallet] : [], betaTier: o.beta_tier };
 }
 
-/** Fill one order like a manual trade, signed by the trusted session key. */
-export async function fill(c: Ctx, o: Order): Promise<FillResult> {
-  const { rows } = await c.db.query("SELECT iv, ct FROM order_keys WHERE pubkey = $1 AND vault = $2", [o.sessionKey, o.vault]);
-  if (!rows[0]) throw new ApiError(404, "key_missing", "The session key for this order was removed from the server");
-  const seed = openSeed(master(c), o.vault, o.sessionKey, rows[0]);
+/**
+ * One swap signed by a session key the owner trusted to the server: the same path as a manual
+ * trade (rules checked in the quote, the key signs those exact bytes, relayer co-signs, Jito).
+ * Orders and the Telegram bot both trade through here; it can only build swaps.
+ * `amount` null = `sellBps` of what the vault holds (sell only).
+ */
+export async function tradeWithKey(c: Ctx, t: { userId: number; vault: string; sessionKey: string; mint: string; side: "buy" | "sell"; amount: bigint | null; sellBps?: number | null; slippageBps: number }): Promise<FillResult> {
+  const { rows } = await c.db.query("SELECT iv, ct FROM order_keys WHERE pubkey = $1 AND vault = $2", [t.sessionKey, t.vault]);
+  if (!rows[0]) throw new ApiError(404, "key_missing", "The session key was removed from the server");
+  const seed = openSeed(master(c), t.vault, t.sessionKey, rows[0]);
   try {
-    const u = await userById(c, o.userId);
-    const side = sideOf(o.kind);
-    let amount = o.amount;
+    const u = await userById(c, t.userId);
+    let amount = t.amount;
     if (amount === null) {
-      const held = await holding(c, o.vault, o.mint);
-      amount = (held * BigInt(o.sellBps ?? 10_000)) / 10_000n;
+      if (t.side !== "sell") throw bad("Amount must be > 0");
+      const held = await holding(c, t.vault, t.mint);
+      amount = (held * BigInt(t.sellBps ?? 10_000)) / 10_000n;
       if (amount <= 0n) throw bad("No tokens left to sell");
     }
     const W = await import("./swap.ts");
     const St = await import("./stealth.ts");
     const A = await import("./actions.ts");
-    const body = { vault: o.vault, sessionKey: o.sessionKey, mint: o.mint, side, amount: amount.toString(), slippageBps: o.slippageBps };
-    const stealth = await St.isOn(c, o.vault);
+    const body = { vault: t.vault, sessionKey: t.sessionKey, mint: t.mint, side: t.side, amount: amount.toString(), slippageBps: t.slippageBps };
+    const stealth = await St.isOn(c, t.vault);
     let q;
     try { q = stealth ? await St.quote(c, u, body) : await W.quote(c, u, body); } catch (e) {
       // Stealth spread the tokens over several addresses: sell the largest part now, the rest stays
-      if (stealth && side === "sell" && e instanceof ApiError && e.details.rule === "stealth_spread" && e.details.max) q = await St.quote(c, u, { ...body, amount: String(e.details.max) });
+      if (stealth && t.side === "sell" && e instanceof ApiError && e.details.rule === "stealth_spread" && e.details.max) q = await St.quote(c, u, { ...body, amount: String(e.details.max) });
       else throw e;
     }
     const sig = ed25519.sign(Buffer.from(q.tx.message, "base64"), seed);
-    const r: any = await A.submitParked(c, u, q.tx.id, { signatures: { [o.sessionKey]: bs58.encode(sig) } });
+    const r: any = await A.submitParked(c, u, q.tx.id, { signatures: { [t.sessionKey]: bs58.encode(sig) } });
     return { signature: r.signature, inAmount: q.quote.inAmount, outAmount: q.quote.outAmount };
   } finally { seed.fill(0); }
 }
+
+/** Fill one order like a manual trade, signed by the trusted session key. */
+export const fill = (c: Ctx, o: Order): Promise<FillResult> =>
+  tradeWithKey(c, { userId: o.userId, vault: o.vault, sessionKey: o.sessionKey, mint: o.mint, side: sideOf(o.kind), amount: o.amount, sellBps: o.sellBps, slippageBps: o.slippageBps });
 
 let running = false;
 export function start(c: Ctx, everyMs = 5_000) {
@@ -267,6 +280,7 @@ export function start(c: Ctx, everyMs = 5_000) {
     fill: (o) => fill(c, o),
     enabled: async () => { const s = await c.settings.get(); return s.features.orders !== "off" && !s.pause.trading && !!process.env.ORDERS_MASTER_KEY; },
     log: (src, e) => logError(c.db, src, e),
+    notify: async (o, r) => (await import("./tgbot.ts")).notifyOrder(c, o, r),
   };
   const run = async () => {
     if (running) return;
@@ -280,7 +294,7 @@ export function start(c: Ctx, everyMs = 5_000) {
 
 // ---------------- API ----------------
 
-async function sessionOf(c: Ctx, vault: string, key: string) {
+export async function sessionOf(c: Ctx, vault: string, key: string) {
   let v: PublicKey, k: PublicKey;
   try { v = new PublicKey(vault); k = new PublicKey(key); } catch { throw bad("Bad address"); }
   const info = await c.chain.conn.getAccountInfo(c.chain.program.sessionPda(v, k), "confirmed");
@@ -309,6 +323,7 @@ export async function trustKey(c: Ctx, u: User, b: { vault: string; secret: stri
 export async function forgetKey(c: Ctx, u: User, b: { vault: string; key: string }) {
   await ownedVault(c, u, b.vault);
   await c.db.query("UPDATE orders SET status = 'cancelled', error = 'Key removed from the server', updated_at = now() WHERE vault = $1 AND session_key = $2 AND status = 'active'", [b.vault, b.key]);
+  await c.db.query("DELETE FROM tg_links WHERE vault = $1 AND session_key = $2 AND user_id = $3", [b.vault, b.key, u.id]);
   await c.db.query("DELETE FROM order_keys WHERE vault = $1 AND pubkey = $2 AND user_id = $3", [b.vault, b.key, u.id]);
   return { ok: true };
 }
