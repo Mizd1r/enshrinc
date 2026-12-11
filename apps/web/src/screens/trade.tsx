@@ -451,7 +451,7 @@ export default function Trade() {
             <div className="min-w-0 lg:col-start-1"><TokenCard t={token} mint={mint} /></div>
             {/* on phones the trade panel sits right under the token, not below the chart */}
             <div className="min-w-0 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:self-start">
-              {token ? <TradePanel key={`${mint}:${sellPct ?? ""}`} token={token} sellPct={sellPct} onTraded={() => { void loadPositions(); setTick((x) => x + 1); }} /> : <Skeleton className="h-[520px] rounded-[28px]" />}
+              {token ? <TradePanel key={`${mint}:${sellPct ?? ""}`} token={token} sellPct={sellPct} onTraded={() => { for (const ms of [0, 4000, 10_000, 20_000]) setTimeout(() => { void loadPositions(); setTick((x) => x + 1); }, ms); }} /> : <Skeleton className="h-[520px] rounded-[28px]" />}
             </div>
             <div className="min-w-0 lg:col-start-1"><PriceChart t={token} mint={mint} /></div>
             <div className="grid min-w-0 gap-4 lg:col-start-1 xl:grid-cols-2">
