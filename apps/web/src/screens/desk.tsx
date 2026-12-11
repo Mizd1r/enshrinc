@@ -60,7 +60,7 @@ export default function Desk({ cfg, mandate }: { cfg: Config; mandate: string | 
 function LoginBox({ text }: { text: string }) {
   const acc = useAccount();
   return (
-    <Tray><div className="rounded-[22px] bg-app-tile"><Empty icon={RiLoginBoxLine} title="Log in" text={text} action={<Button onClick={acc.login}>Log in</Button>} /></div></Tray>
+    <Tray><div className="rounded-[22px] bg-app-tile"><Empty icon={RiLoginBoxLine} title="Log in" text={text} action={<Button onClick={() => acc.login()}>Log in</Button>} /></div></Tray>
   );
 }
 

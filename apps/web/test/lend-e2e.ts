@@ -88,7 +88,7 @@ for (const vp of VIEWPORTS) {
 
   // ---- owner onboarding (same flow as e2e.ts) ----
   await page.goto(`${BASE}/?devuser=${user}&devkey=${devkey}`);
-  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("button", { name: "Continue with Solana wallet" }).click();
   let vault = "";
   await step("owner onboarding: new SHRINCS wallet, 1 SOL deposited", async () => {
     await page.getByRole("button", { name: "Create quantum wallet" }).click();
@@ -317,10 +317,10 @@ await setFeature("off");
   const page = await ctx.newPage();
   await step("switched OFF again: invite links and /desk show the normal login, nothing of Lend", async () => {
     await page.goto(`${BASE}/m/${Keypair.generate().publicKey}#k=abc`);
-    await page.getByRole("button", { name: "Log in" }).waitFor();
+    await page.getByRole("button", { name: "Continue with Solana wallet" }).waitFor();
     const a = await page.getByText(/mandate|trader/i).count();
     await page.goto(`${BASE}/desk`);
-    await page.getByRole("button", { name: "Log in" }).waitFor();
+    await page.getByRole("button", { name: "Continue with Solana wallet" }).waitFor();
     return a === 0 && (await page.getByText(/Trader desk/).count()) === 0;
   });
   await ctx.close();
