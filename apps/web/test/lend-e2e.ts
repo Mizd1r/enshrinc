@@ -107,9 +107,10 @@ for (const vp of VIEWPORTS) {
     await page.getByText("Your wallet is live").waitFor({ timeout: 60_000 });
     await page.getByRole("button", { name: "Open my wallet" }).click();
     await page.getByText("Total balance").waitFor({ timeout: 60_000 });
-    await page.getByRole("button", { name: "Receive" }).click();
-    vault = (await page.locator(".receive p.mono, [data-testid=vault-address]").first().innerText()).trim();
-    await page.getByRole("button", { name: "Close" }).first().click();
+    await page.getByRole("button", { name: "Receive" }).first().click();
+    vault = (await page.getByTestId("vault-address").innerText()).trim();
+    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
     await sendAndConfirmTransaction(conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: new PublicKey(vault), lamports: LAMPORTS_PER_SOL })), [deployer]);
     return vault;
   });
