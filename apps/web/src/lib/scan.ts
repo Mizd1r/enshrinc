@@ -10,7 +10,7 @@ export const int = (n: number) => n.toLocaleString("en-US");
 
 /** Text for the X post: the numbers, no prediction. */
 export function shareText(r: ScanReport) {
-  if (!r.onCurve) return `My Solana address has no ed25519 private key to recover. Quantum exposure: ${r.score}/100. Check yours:`;
+  if (r.kind !== "wallet") return `My Solana address has no ed25519 private key to recover. Quantum exposure: ${r.score}/100. Check yours:`;
   const days = r.daysPublic === null ? "" : ` for ${int(r.daysPublic)} days`;
   return `My Solana wallet's public key has been on display${days}. Quantum exposure score: ${r.score}/100. Check yours:`;
 }

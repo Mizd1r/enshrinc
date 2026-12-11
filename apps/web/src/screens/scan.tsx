@@ -129,7 +129,7 @@ function Result({ r, card, url, network }: { r: ScanReport; card: string | null;
     ["Value behind the key", usd(r.usd), `${r.sol.toLocaleString("en-US", { maximumFractionDigits: 4 })} SOL + priced tokens`],
     ["On display for", r.daysPublic === null ? "n/a" : `${int(r.daysPublic)} days`, r.firstSeen ? `First seen ${new Date(r.firstSeen * 1000).toLocaleDateString()}` : "No transactions yet"],
     ["Transactions", `${int(r.txCount)}${r.txCountCapped ? "+" : ""}`, "that mention this address"],
-    ["Signed by this key", r.onCurve ? `${r.signedExact ? "" : "≈"}${int(r.signed)}` : "none", r.onCurve ? (r.signedExact ? "every transaction checked" : `estimated from the newest ${r.sampled}`) : "no private key"],
+    ["Signed by this key", r.kind === "wallet" ? `${r.signedExact ? "" : "≈"}${int(r.signed)}` : "none", r.kind === "wallet" ? (r.signedExact ? "every transaction checked" : `estimated from the newest ${r.sampled}`) : r.kind === "program" ? "run by its code" : "no private key"],
   ];
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_400px]">
@@ -141,8 +141,8 @@ function Result({ r, card, url, network }: { r: ScanReport; card: string | null;
           </div>
           <span className="rounded-full bg-app-tile px-3 py-1 text-caption-1-semibold text-text-secondary">{r.kind === "wallet" ? "ed25519 wallet" : r.kind === "enshrinc_vault" ? "Enshrinc vault" : r.kind === "program" ? "Program" : "Program-derived address"}</span>
         </div>
-        <div className={cx("mt-4 rounded-[20px] p-4", r.onCurve ? "bg-app-tile" : "bg-[color-mix(in_srgb,#16a34a_10%,transparent)]")}>
-          <p className="text-body-medium text-text-primary">{r.onCurve ? (r.txCount ? "This address is its public key, and it's on-chain." : "This address is its public key.") : "No ed25519 private key behind this address."}</p>
+        <div className={cx("mt-4 rounded-[20px] p-4", r.kind === "wallet" ? "bg-app-tile" : "bg-[color-mix(in_srgb,#16a34a_10%,transparent)]")}>
+          <p className="text-body-medium text-text-primary">{r.kind === "wallet" ? (r.txCount ? "This address is its public key, and it's on-chain." : "This address is its public key.") : r.kind === "program" ? "A program account: its code decides what moves." : "No ed25519 private key behind this address."}</p>
           <p className="mt-1 text-body-regular text-text-secondary">{r.headline}.</p>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

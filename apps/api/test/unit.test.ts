@@ -963,6 +963,12 @@ test("scanner: PDAs and Enshrinc vaults have no private key — score 0; program
   assert.equal(f.kind, "pda");
   f = await Scan.collect(scanRpc({ sigs: 3, owner: pk().toBase58(), executable: true, lamports: 1 }).rpc, PID, { programId: PID, solPrice: async () => 100 });
   assert.equal(f.kind, "program");
+  // an on-curve program id (deployed from a keypair) is still run by its code: no wallet exposure
+  f = await Scan.collect(scanRpc({ sigs: 3, owner: pk().toBase58(), executable: true, lamports: 1 }).rpc, WALLET, { programId: PID, solPrice: async () => 100 });
+  assert.equal(f.kind, "program");
+  r = Scan.score(f, T0);
+  assert.equal(r.score, 0);
+  assert.match(Scan.headline(r), /upgrade authority/);
 });
 
 test("scanner: score bounds and levels", () => {

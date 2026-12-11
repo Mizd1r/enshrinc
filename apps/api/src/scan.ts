@@ -126,7 +126,7 @@ export async function collect(rpc: Rpc, address: string, o: { programId: string;
   const [v, h, s] = await Promise.all([
     value(rpc, address, lamports, o.solPrice),
     history(rpc, address),
-    onCurve ? signedSample(rpc, address) : Promise.resolve({ sampled: 0, signed: 0 }),
+    kind === "wallet" ? signedSample(rpc, address) : Promise.resolve({ sampled: 0, signed: 0 }),
   ]);
   return { address, kind, onCurve, usd: v.usd, sol: v.sol, firstSeen: h.firstSeen, txCount: h.count, txCountCapped: h.capped, sampled: s.sampled, signedInSample: s.signed };
 }
@@ -148,7 +148,8 @@ export function score(f: Facts, now = Math.floor(Date.now() / 1000)): Report {
   const signedExact = f.sampled >= f.txCount && !f.txCountCapped;
   const signed = signedExact || !f.sampled ? f.signedInSample : Math.round((f.txCount * f.signedInSample) / f.sampled);
   let factors: Factor[];
-  if (!f.onCurve) {
+  const keyed = f.kind === "wallet"; // programs are run by their code (an on-curve program id's keypair can't move funds)
+  if (!keyed) {
     factors = [{ id: "key", points: 0, max: 40 }, { id: "value", points: 0, max: 35 }, { id: "age", points: 0, max: 15 }, { id: "activity", points: 0, max: 10 }];
   } else {
     factors = [
@@ -159,7 +160,7 @@ export function score(f: Facts, now = Math.floor(Date.now() / 1000)): Report {
     ];
   }
   const total = factors.reduce((a, x) => a + x.points, 0);
-  const level: Level = !f.onCurve ? "none" : total < 40 ? "low" : total < 60 ? "moderate" : total < 80 ? "high" : "very_high";
+  const level: Level = !keyed ? "none" : total < 40 ? "low" : total < 60 ? "moderate" : total < 80 ? "high" : "very_high";
   return { ...f, daysPublic, signed, signedExact, score: total, level, factors, scannedAt: now };
 }
 
@@ -215,7 +216,8 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "
 /** One-line summary used for the card, OG description and share text. */
 export function headline(r: Report) {
   if (r.kind === "enshrinc_vault") return "Enshrinc vault: no ed25519 key, guarded by a hash-based SHRINCS key";
-  if (!r.onCurve) return "Program-derived address: there is no private key to recover";
+  if (r.kind === "program") return "Program account: its code decides what moves, not an ed25519 key (check who holds the upgrade authority)";
+  if (r.kind !== "wallet") return "Program-derived address: there is no private key to recover";
   if (!r.txCount) return "This public key has not been used on-chain yet";
   const days = r.daysPublic === null ? "" : ` for ${int(r.daysPublic)} day${r.daysPublic === 1 ? "" : "s"}`;
   return `Public key on display${days}, ${usdText(r.usd)} behind it`;
@@ -223,12 +225,13 @@ export function headline(r: Report) {
 
 export function cardSvg(r: Report) {
   const W = 1200, H = 630, color = LEVEL_COLOR[r.level];
-  const stats: [string, string][] = r.onCurve
+  const stats: [string, string][] = r.kind === "wallet"
     ? [["Value behind key", usdText(r.usd)], ["Public for", r.daysPublic === null ? "n/a" : `${int(r.daysPublic)} days`], ["Signatures", `${r.signedExact ? "" : "≈"}${int(r.signed)}`]]
     : r.kind === "enshrinc_vault" ? [["Value", usdText(r.usd)], ["ed25519 key", "none"], ["Guarded by", "SHRINCS"]]
-    : [["Value", usdText(r.usd)], ["Private key", "none"], ["Type", r.kind === "program" ? "Program" : "PDA"]];
-  const note = r.onCurve
+    : [["Value", usdText(r.usd)], r.kind === "program" ? ["Signs for it", "its code"] : ["Private key", "none"], ["Type", r.kind === "program" ? "Program" : "PDA"]];
+  const note = r.kind === "wallet"
     ? ["On Solana the address is the ed25519 public key. Shor's", "algorithm on a large quantum computer could recover its private key."]
+    : r.kind === "program" ? ["A program account is run by its code, not by a key.", "The key to check is the one holding its upgrade authority."]
     : ["This address has no ed25519 private key,", "so there is nothing for Shor's algorithm to recover."];
   // gauge: 270° arc, score fills it
   const cx = 930, cy = 300, rad = 150, start = 135, sweep = 270;
