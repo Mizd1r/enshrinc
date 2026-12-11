@@ -230,7 +230,7 @@ CI runs the same steps on every push (fork tests skip without fixtures) and fail
 
 App: [app.enshrinc.com](https://app.enshrinc.com) · API: `https://api.enshrinc.com` ([Swagger UI](https://api.enshrinc.com/docs), [OpenAPI](https://api.enshrinc.com/v1/openapi.json)).
 
-The on-chain program is a reproducible build of this repository (commit `43d8b83`), checked by OtterSec with [`solana-verify`](https://github.com/Ellipsis-Labs/solana-verifiable-build). Executable hash `52d6a3531a1c840a37689ab10609194e1a4ae377ed53759ab10e8f37b98206b6`. To reproduce:
+The on-chain program is a reproducible build of this repository (commit `7d5ea75`), checked by OtterSec with [`solana-verify`](https://github.com/Ellipsis-Labs/solana-verifiable-build). Executable hash `62ebf3367a78404d31be89f58921331b773d13841a54d94dfdacc2d32410304a`. To reproduce:
 
 ```bash
 solana-verify build --library-name enshrinc --workspace-path programs/enshrinc --arch v3 \
