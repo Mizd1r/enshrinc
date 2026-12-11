@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 const links = [
   ['Features', '#features'],
   ['How it works', '#how'],
+  ['App', '#app'],
   ['Security', '#security'],
   ['Tiers', '#tiers'],
   ['FAQ', '#faq'],
@@ -75,7 +76,7 @@ export function Hero() {
         </Reveal>
       </div>
       <Reveal kind="scale" delay={0.5} className="relative mx-auto mt-14 max-w-[960px] px-4 pb-16 md:mt-[52px] md:pb-[88px]">
-        <DashboardSlot variant="wallet" className="relative shadow-[0_30px_80px_-30px_rgba(48,5,157,.45)]" />
+        <DashboardSlot shot="home" eager alt="Enshrinc wallet dashboard: balance, assets, allocation, activity and positions" className="relative shadow-[0_30px_80px_-30px_rgba(48,5,157,.45)]" />
       </Reveal>
       </div>
       <Rule full />

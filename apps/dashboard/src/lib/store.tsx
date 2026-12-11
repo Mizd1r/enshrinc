@@ -64,11 +64,11 @@ const walk = (seed: number, n = 28, drift = 0) => {
 }
 export const TOKENS: Token[] = [
   { sym: 'SOL', name: 'Solana', amount: 412.38, price: 168.75, ch24: 3.2, color: '#9945ff', icon: '/tokens/sol.svg', spark: walk(3, 28, 0.08) },
-  { sym: 'USDC', name: 'USD Coin', amount: 12840.5, price: 1, ch24: 0.01, color: '#2775ca', spark: walk(7, 28, 0) },
-  { sym: 'JUP', name: 'Jupiter', amount: 8120, price: 0.92, ch24: 5.1, color: '#19c39c', spark: walk(11, 28, 0.06) },
-  { sym: 'WIF', name: 'dogwifhat', amount: 2410, price: 2.31, ch24: -2.4, color: '#c58a4b', spark: walk(17, 28, -0.07) },
-  { sym: 'QBIT', name: 'Quantum Cat 🐱‍💻 (very long community name)', amount: 1250000, price: 0.00412, ch24: 18.6, color: '#ec4899', spark: walk(23, 28, 0.12) },
-  { sym: 'POPCAT', name: 'Popcat', amount: 3900, price: 0.61, ch24: -6.8, color: '#f59e0b', spark: walk(31, 28, -0.1) },
+  { sym: 'USDC', icon: '/tokens/usdc.svg', name: 'USD Coin', amount: 12840.5, price: 1, ch24: 0.01, color: '#2775ca', spark: walk(7, 28, 0) },
+  { sym: 'JUP', icon: '/tokens/jup.svg', name: 'Jupiter', amount: 8120, price: 0.92, ch24: 5.1, color: '#19c39c', spark: walk(11, 28, 0.06) },
+  { sym: 'WIF', icon: '/tokens/wif.svg', name: 'dogwifhat', amount: 2410, price: 2.31, ch24: -2.4, color: '#c58a4b', spark: walk(17, 28, -0.07) },
+  { sym: 'QBIT', name: 'Quantum Cat (very long community name)', amount: 1250000, price: 0.00412, ch24: 18.6, color: '#ec4899', spark: walk(23, 28, 0.12) },
+  { sym: 'POPCAT', icon: '/tokens/popcat.svg', name: 'Popcat', amount: 3900, price: 0.61, ch24: -6.8, color: '#f59e0b', spark: walk(31, 28, -0.1) },
   { sym: 'LATTICE', name: 'Lattice', amount: 88000, price: 0.0291, ch24: 7.7, color: '#06b6d4', spark: walk(41, 28, 0.05) },
 ]
 export const totalUsd = () => TOKENS.reduce((s, t) => s + t.amount * t.price, 0)

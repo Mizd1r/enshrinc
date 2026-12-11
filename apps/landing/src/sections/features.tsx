@@ -6,9 +6,9 @@ import { Fluted } from '@/components/glass'
 import { cn } from '@/lib/utils'
 
 const tabs = [
-  { icon: ShieldCheck, title: 'Quantum-safe withdrawals', text: 'Funds leave the vault only with a SHRINCS signature. No ed25519 key, admin or relayer can move them.', variant: 'wallet' as const },
-  { icon: Zap, title: 'Session keys for trading', text: 'Trade through Jupiter, pump.fun and PumpSwap with a fast key that has hard on-chain limits.', variant: 'terminal' as const },
-  { icon: KeyRound, title: 'Your key, your browser', text: 'A 24-word phrase makes the key locally in WASM. It never reaches a server, ours included.', variant: 'keys' as const },
+  { icon: ShieldCheck, title: 'Quantum-safe withdrawals', text: 'Funds leave the vault only with a SHRINCS signature. No ed25519 key, admin or relayer can move them.', variant: 'wallet' as const, shot: 'send', alt: 'Send and withdraw: review and sign with your SHRINCS key' },
+  { icon: Zap, title: 'Session keys for trading', text: 'Trade through Jupiter, pump.fun and PumpSwap with a fast key that has hard on-chain limits.', variant: 'terminal' as const, shot: 'trade', alt: 'Trading terminal with session key limits' },
+  { icon: KeyRound, title: 'Your key, your browser', text: 'A 24-word phrase makes the key locally in WASM. It never reaches a server, ours included.', variant: 'keys' as const, shot: 'onboarding-done', alt: 'Wallet created and secured by SHRINCS' },
 ]
 const DURATION = 6000
 
@@ -47,7 +47,7 @@ export function Features() {
         <Fluted tone="dark" ribs={20} />
         <Reveal kind="scale" className="relative">
           <div key={active} className="swap-in">
-            <DashboardSlot dark variant={tabs[active].variant} />
+            <DashboardSlot dark variant={tabs[active].variant} shot={tabs[active].shot} alt={tabs[active].alt} />
           </div>
         </Reveal>
       </div>

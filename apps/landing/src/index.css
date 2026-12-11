@@ -226,3 +226,7 @@
 .rule-full { left: calc((100% - 100cqw) / 2); right: calc((100% - 100cqw) / 2); }
 .cross-out-l { left: calc((100% - 100cqw) / 2); }
 .cross-out-r { left: calc(100% + (100cqw - 100%) / 2); }
+
+/* every clickable thing shows the hand cursor; disabled shows not-allowed */
+button:not(:disabled), [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="option"], [role="menuitem"], a[href], summary, label:has(input), select, input[type="checkbox"], input[type="range"] { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: not-allowed; }

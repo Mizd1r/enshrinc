@@ -69,7 +69,7 @@ function CoinCard({ sell = 2 }: { sell?: number }) {
   return (
     <div className="overflow-hidden rounded-[24px] bg-app-tile">
       <div className="relative h-24 bg-[radial-gradient(120%_140%_at_20%_0%,#ac7ffb,#5e25e4_45%,#0a002d)]"><Enshrined className="absolute right-3 top-3" /></div>
-      <div className="-mt-8 px-5 pb-5">
+      <div className="relative -mt-8 px-5 pb-5">
         <span className="grid size-16 place-items-center rounded-2xl bg-[#ec4899] text-[26px] font-semibold text-white ring-4 ring-app-tile">Q</span>
         <p className="mt-3 truncate text-title-2-medium text-text-primary">Quantum Cat</p>
         <p className="text-body-regular text-text-secondary">$QBIT · on pump.fun</p>
@@ -89,7 +89,7 @@ function CoinPage() {
         <div className="overflow-hidden rounded-[22px] bg-app-tile">
           <div className="relative h-40 bg-[radial-gradient(120%_140%_at_20%_0%,#ac7ffb,#5e25e4_45%,#0a002d)]"><Enshrined className="absolute bottom-4 left-5" /></div>
           <div className="flex flex-wrap items-end gap-4 px-5 pb-5 pt-4">
-            <span className="-mt-14 grid size-24 place-items-center rounded-3xl bg-[#ec4899] text-[40px] font-semibold text-white ring-4 ring-app-tile">Q</span>
+            <span className="relative -mt-14 grid size-24 place-items-center rounded-3xl bg-[#ec4899] text-[40px] font-semibold text-white ring-4 ring-app-tile">Q</span>
             <div className="min-w-0 flex-1"><p className="truncate text-[28px] leading-9 text-text-primary">Quantum Cat</p><p className="text-body-regular text-text-secondary">$QBIT · launched 3 days ago</p></div>
             <Button variant="secondary" className="h-11 rounded-full" leadingIcon={RiShareLine} onClick={() => toast.success('Link copied', { description: 'The page renders as a preview card on X.' })}>Share</Button>
           </div>

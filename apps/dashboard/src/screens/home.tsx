@@ -42,7 +42,7 @@ export function Greeting() {
   return (
     <div className="flex flex-col gap-8 px-4 pb-8 pt-6 sm:px-8 sm:pb-12 sm:pt-12 xl:flex-row xl:items-end xl:justify-between">
       <div>
-        <h1 className="font-display text-[34px] font-semibold leading-[1.1] tracking-[-0.02em] text-text-primary sm:text-[42px]">Welcome, {WALLET.name}</h1>
+        <h1 className="text-[34px] font-normal leading-[1.1] tracking-[-0.025em] text-text-primary sm:text-[44px]">Welcome, {WALLET.name}</h1>
         <p className="mt-3 text-headline-regular text-text-secondary sm:text-[19px]">Your quantum-safe wallet on Solana. Withdrawals need your SHRINCS signature.</p>
       </div>
       <div className="grid grid-cols-2 gap-x-8 gap-y-6 sm:grid-cols-4 xl:gap-x-12">

@@ -22,7 +22,7 @@ function PageHead({ title, sub, right }: { title: string; sub: string; right?: R
   return (
     <div className="flex flex-col gap-5 px-4 pb-6 pt-6 sm:px-8 sm:pb-10 sm:pt-12 lg:flex-row lg:items-end lg:justify-between">
       <div>
-        <h1 className="font-display text-[34px] font-semibold leading-[1.1] tracking-[-0.02em] text-text-primary sm:text-[42px]">{title}</h1>
+        <h1 className="text-[34px] font-normal leading-[1.1] tracking-[-0.025em] text-text-primary sm:text-[44px]">{title}</h1>
         <p className="mt-3 text-headline-regular text-text-secondary sm:text-[19px]">{sub}</p>
       </div>
       {right}

@@ -80,7 +80,25 @@ function Skeleton({ variant }: { variant: 'wallet' | 'keys' | 'terminal' }) {
   )
 }
 
-export function DashboardSlot({ variant = 'wallet', className, dark = false }: { variant?: 'wallet' | 'keys' | 'terminal'; className?: string; dark?: boolean }) {
+/** Real app screen (from apps/dashboard) inside the Wyper bezel; skeleton only as fallback. */
+export function Shot({ name, alt, eager }: { name: string; alt: string; eager?: boolean }) {
+  return (
+    <img
+      src={`/shots/${name}.webp`}
+      srcSet={`/shots/${name}.webp 1440w, /shots/${name}@2x.webp 2880w`}
+      sizes="(min-width: 1024px) 960px, 100vw"
+      width={1440}
+      height={900}
+      alt={alt}
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
+      {...(eager ? { fetchPriority: 'high' as const } : {})}
+      className="block aspect-[16/10] h-auto w-full"
+    />
+  )
+}
+
+export function DashboardSlot({ variant = 'wallet', className, dark = false, shot, alt = 'Enshrinc app', eager }: { variant?: 'wallet' | 'keys' | 'terminal'; className?: string; dark?: boolean; shot?: string; alt?: string; eager?: boolean }) {
   return (
     <div
       data-slot="dashboard"
@@ -91,7 +109,7 @@ export function DashboardSlot({ variant = 'wallet', className, dark = false }: {
       )}
     >
       <div className="overflow-hidden rounded-[14px] border border-[#e6e6e6] bg-white">
-        <Skeleton variant={variant} />
+        {shot ? <Shot name={shot} alt={alt} eager={eager} /> : <Skeleton variant={variant} />}
       </div>
     </div>
   )

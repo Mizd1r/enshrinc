@@ -88,3 +88,7 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 @media (prefers-reduced-motion: reduce) { .fluted { animation: none; } }
 @keyframes pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); } }
 .pop { animation: pop .7s cubic-bezier(.3,1.4,.5,1) both; }
+
+/* every clickable thing shows the hand cursor; disabled shows not-allowed */
+button:not(:disabled), [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="option"], [role="menuitem"], a[href], summary, label:has(input), select, input[type="checkbox"], input[type="range"] { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: not-allowed; }

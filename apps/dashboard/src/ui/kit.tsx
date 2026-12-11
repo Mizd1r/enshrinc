@@ -60,7 +60,7 @@ export function Tri({ v, className }: { v: number; className?: string }) {
 export function TokenIcon({ sym, size = 40, className }: { sym: string; size?: number; className?: string }) {
   const t = TOKENS.find(x => x.sym === sym) as Token | undefined
   const color = t?.color ?? '#7c42fa'
-  if (t?.icon) return <img src={t.icon} alt="" width={size} height={size} className={cx('shrink-0 rounded-full', className)} />
+  if (t?.icon) return <img src={t.icon} alt="" width={size} height={size} className={cx('shrink-0 rounded-full bg-white object-cover', className)} style={{ width: size, height: size }} />
   return (
     <span aria-hidden className={cx('grid shrink-0 place-items-center rounded-full text-white', className)}
       style={{ width: size, height: size, background: `radial-gradient(120% 120% at 30% 20%, ${color}cc, ${color})`, fontSize: size * 0.36, fontWeight: 600 }}>
