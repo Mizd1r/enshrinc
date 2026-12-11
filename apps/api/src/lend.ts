@@ -251,7 +251,7 @@ interface Live {
 /** Live on-chain state with positions at liquidation value (cached 30 s per mandate). */
 async function live(c: Ctx, address: string): Promise<Live> {
   const hit = liveCache.get(address);
-  if (hit && Date.now() - hit.at < 30_000) return hit.v;
+  if (hit && Date.now() - hit.at < 10_000) return hit.v;
   const pk = new PublicKey(address);
   const info = await c.chain.conn.getAccountInfo(pk, "confirmed");
   if (!info || info.data[0] !== DISC.MANDATE) {
@@ -286,6 +286,8 @@ async function live(c: Ctx, address: string): Promise<Live> {
   return v;
 }
 const liveCache = new Map<string, { at: number; v: Live }>();
+/** A trade of this mandate just landed: the next read goes to the chain. */
+export const forget = (address: string) => { liveCache.delete(address); };
 
 /** Max drawdown (bps) of the performance series equity + paid. */
 async function drawdownBps(c: Ctx, address: string) {

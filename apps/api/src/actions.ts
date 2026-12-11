@@ -220,6 +220,7 @@ export async function submitParked(c: Ctx, u: User, id: string, input: { signedT
   if (p.vault) c.poke(p.vault);
   if (p.kind === "launch") await (await import("./launch.ts")).recordLaunch(c, p, sig);
   if (p.kind === "lend_close") await (await import("./lend.ts")).afterClose(c, p);
+  if (p.kind === "swap" && p.meta.mandate) (await import("./lend.ts")).forget(String(p.meta.mandate));
   if (p.kind === "action_open") return { openSignature: sig, ...(await finish(c, u, p.meta.job as ActionJob)) };
   return { signature: sig };
 }
