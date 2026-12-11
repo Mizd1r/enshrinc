@@ -92,16 +92,20 @@ for (const vp of VIEWPORTS) {
   let vault = "";
   await step("owner onboarding: new SHRINCS wallet, 1 SOL deposited", async () => {
     await page.getByRole("button", { name: "Create quantum wallet" }).click();
-    await page.locator("ol.words li").first().waitFor();
-    const words = (await page.locator("ol.words li").allInnerTexts()).map((t) => t.replace(/^\d+\s*/, "").trim());
-    await page.getByLabel(/I wrote down all 24 words/).check();
+    // same steps as e2e.ts (current onboarding design)
+    await page.locator("ol.words li .word").first().waitFor();
+    const words = (await page.locator("ol.words li .word").allInnerTexts()).map((t) => t.trim());
+    await page.getByLabel(/I wrote all 24 words/).check();
     await page.getByRole("button", { name: "Continue" }).click();
-    const idx = (await page.locator(".field-label").allInnerTexts()).map((l) => Number(l.match(/#(\d+)/)?.[1]) - 1);
-    for (let i = 0; i < 3; i++) await page.locator(".grid3 input").nth(i).fill(words[idx[i]]);
+    const idx = (await page.locator("label", { hasText: /^Word #\d+/ }).allInnerTexts()).map((l) => Number(l.match(/#(\d+)/)?.[1]) - 1);
+    const inputs = page.getByLabel(/^Word #\d+/);
+    for (let i = 0; i < 3; i++) await inputs.nth(i).fill(words[idx[i]]);
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
     await page.getByLabel("Repeat password").fill("correct horse battery");
     await page.getByRole("button", { name: "Create wallet" }).click();
+    await page.getByText("Your wallet is live").waitFor({ timeout: 60_000 });
+    await page.getByRole("button", { name: "Open my wallet" }).click();
     await page.getByText("Total balance").waitFor({ timeout: 60_000 });
     await page.getByRole("button", { name: "Receive" }).click();
     vault = (await page.locator(".receive p.mono, [data-testid=vault-address]").first().innerText()).trim();
