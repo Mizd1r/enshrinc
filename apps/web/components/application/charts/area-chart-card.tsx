@@ -138,8 +138,15 @@ const DEFAULT_RANGES: AreaRange[] = [
   },
 ];
 
-const compactNumber = (n: number) =>
-  n >= 1000 ? `${Math.round(n / 100) / 10}K`.replace(".0K", "K") : String(Math.round(n));
+const compactNumber = (n: number) => {
+  const a = Math.abs(n);
+  const f = (v: number, u: string) => `${Math.round(v * 10) / 10}${u}`.replace(".0" + u, u);
+  if (a >= 1e9) return f(n / 1e9, "B");
+  if (a >= 1e6) return f(n / 1e6, "M");
+  if (a >= 1000) return f(n / 1000, "K");
+  if (a > 0 && a < 1) return n.toPrecision(2);
+  return String(Math.round(n));
+};
 
 export function AreaChartCard({
   variant = "stacked",
