@@ -52,7 +52,14 @@ for (const vp of VIEWPORTS) {
   page.on("pageerror", (e) => errors.push(String(e)));
   const shot = (n: string) => page.screenshot({ path: `${SHOTS}/${vp.name}-${n}.png`, fullPage: true });
   const nav = async (label: string, p: Page = page) => {
-    if (!vp.isMobile) { await p.locator('nav[aria-label="Main"]').getByRole("link", { name: label, exact: true }).click(); return; }
+    if (!vp.isMobile) {
+      const link = p.locator('nav[aria-label="Main"]').getByRole("link", { name: label, exact: true });
+      if (await link.isVisible()) { await link.click(); return; }
+      // below 2xl Tier and Security live only in the account menu
+      await p.getByRole("button", { name: "Account" }).click();
+      await p.getByRole("menuitem", { name: new RegExp(`^${label}`) }).click();
+      return;
+    }
     const tab = label === "Dashboard" ? "Home" : label;
     if (["Home", "Trade", "Keys", "History"].includes(tab)) { await p.locator("nav.tabbar").getByRole("link", { name: tab, exact: true }).click(); return; }
     await p.locator("nav.tabbar").getByRole("button", { name: "More" }).click();

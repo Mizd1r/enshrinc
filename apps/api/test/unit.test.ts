@@ -475,3 +475,13 @@ test("withPumpPrices: keeps Jupiter prices, prices unpriced pump coins from curv
   await m.prices([fresh.toBase58(), none]);
   assert.equal(rpc, before, "cached");
 });
+
+test("tokenMetadata reads name / symbol / uri from a Token-2022 mint's metadata extension", async () => {
+  const { tokenMetadata } = await import("../src/launch.ts");
+  const s = (v: string) => { const b = Buffer.from(v); const n = Buffer.alloc(4); n.writeUInt32LE(b.length); return Buffer.concat([n, b]); };
+  const tlv = (type: number, data: Buffer) => { const h = Buffer.alloc(4); h.writeUInt16LE(type); h.writeUInt16LE(data.length, 2); return Buffer.concat([h, data]); };
+  const md = Buffer.concat([Buffer.alloc(64), s("Coin"), s("CN"), s("https://api.enshrinc.com/l/0123456789abcdef0123.json"), Buffer.alloc(4)]);
+  const mint = Buffer.concat([Buffer.alloc(165), Buffer.from([1]), tlv(18, Buffer.alloc(64)), tlv(19, md)]);
+  assert.deepEqual(tokenMetadata(mint), { name: "Coin", symbol: "CN", uri: "https://api.enshrinc.com/l/0123456789abcdef0123.json" });
+  assert.equal(tokenMetadata(Buffer.alloc(82)), null);
+});

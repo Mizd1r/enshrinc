@@ -167,7 +167,8 @@ export function Header() {
         <nav className="hidden items-center gap-1.5 lg:flex" aria-label="Main">
           {NAV.map((n) => (
             <a key={n.id} href={n.id} onClick={(e) => { e.preventDefault(); go(n.id); }} aria-current={route === n.id ? "page" : undefined}
-              className={cx("grid h-11 place-items-center rounded-full px-4 text-[17px] shadow-xs xl:px-5 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              // Tier and Security are also in the account menu: dropped below 2xl so the nav (+ New updates) never runs under the right-hand buttons
+              className={cx(n.id === "/tier" || n.id === "/security" ? "hidden 2xl:grid" : "grid", "h-11 place-items-center rounded-full px-4 text-[17px] shadow-xs xl:px-5 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-border-focus-ring",
                 route === n.id ? "bg-app-ink text-app-panel" : "bg-app-pill text-text-primary hover:bg-background-primary-hover")}>
               {n.label}
             </a>

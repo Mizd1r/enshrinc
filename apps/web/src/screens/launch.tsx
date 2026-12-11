@@ -11,6 +11,7 @@ import { Select, SelectItem } from "@/components/base/select/select";
 import { Switch } from "@/components/base/switch/switch";
 import { Button } from "@/components/base/buttons/button";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
+import { cx } from "@/utils/cx";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { toast } from "@/components/base/toast/toast";
 import { api, errorText, type MyLaunch } from "../lib/api.ts";
@@ -26,6 +27,7 @@ import { Callout, Empty, Mark, PageHead, Panel, Row, Spinner, TokenIcon, Tray } 
 
 const LIMITS: [number, string][] = [[0, "No selling at all"], [10, "0.1% of supply / day"], [25, "0.25% / day"], [50, "0.5% / day"], [100, "1% / day"], [200, "2% / day"], [500, "5% / day"], [10_000, "No limit"]];
 const ROUTE_PUMP = 2;
+const CREATE_BUDGET = 20_000_000n;
 
 function Enshrined({ className }: { className?: string }) {
   return <span className={`inline-flex items-center gap-1.5 rounded-full bg-app-ink px-3 py-1 text-caption-1-semibold text-app-panel ${className ?? ""}`}><Mark className="size-3.5 text-accent-400" />dev wallet is enshrinc’d</span>;
@@ -72,7 +74,25 @@ function MyCoins({ mine, reload }: { mine: { claimableLamports: string; items: M
         <span className="text-headline-regular text-text-primary">Creator fees waiting: <b className="num font-medium">{sol(mine.claimableLamports)} SOL</b></span>
         <Button variant="secondary" className="ml-auto h-11 rounded-full px-5" disabled={busy || BigInt(mine.claimableLamports) <= 0n} onClick={() => void claim()}>{busy ? "Collecting…" : "Collect fees"}</Button>
       </div>
-      <div className="overflow-x-auto rounded-[22px] bg-app-tile">
+      {/* phone: one card per coin, so the actions are never scrolled off-screen */}
+      {mine.items.length > 0 && (
+        <ul className="flex flex-col gap-3 sm:hidden">
+          {mine.items.map((c) => (
+            <li key={c.mint} className="rounded-[22px] bg-app-tile p-4">
+              <span className="flex items-center gap-3"><TokenIcon src={c.image} mint={c.mint} symbol={c.symbol} size={36} /><span className="min-w-0"><span className="block truncate text-headline-regular text-text-primary">{c.name}</span><span className="block text-caption-1-regular text-text-tertiary">${c.symbol}</span></span></span>
+              <div className="mt-3 divide-y divide-app-line">
+                <Row k="Daily sell limit" v={c.rules ? `${c.rules.sellBps / 100}% of supply` : "—"} />
+                <Row k="Withdrawals" v={c.rules?.noWithdraw ? <span className="inline-flex items-center gap-1"><RiLock2Line className="size-4" />Locked</span> : "Allowed"} />
+              </div>
+              <div className="mt-3 flex gap-2">
+                <a className="inline-flex h-10 flex-1 items-center justify-center gap-1 rounded-full bg-app-tray text-body-medium text-accent-600" href={`/c/${c.mint}`} target="_blank" rel="noopener noreferrer">Public page<RiExternalLinkLine className="size-3.5" /></a>
+                <Button variant="secondary" className="h-10 flex-1 rounded-full" disabled={!c.rules} onClick={() => setEdit(c)}>Tighten rules</Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={cx("overflow-x-auto rounded-[22px] bg-app-tile", mine.items.length > 0 && "hidden sm:block")}>
         {mine.items.length === 0 ? <Empty icon={RiRocket2Line} title="No coins yet." text="Coins you launch from this wallet show up here with their rules." /> : (
           <table className="w-full min-w-[640px] text-left">
             <thead><tr className="border-b border-app-line text-body-regular text-text-secondary"><th className="p-4 font-normal">Coin</th><th className="p-4 font-normal">Daily sell limit</th><th className="p-4 font-normal">Withdrawals</th><th className="p-4" /></tr></thead>
@@ -161,6 +181,9 @@ function LaunchForm({ onLaunched }: { onLaunched(): void }) {
   let buy: bigint | null = null, inputErr: string | null = null;
   try { buy = toBase(f.buy || "0", 9); } catch (e) { inputErr = (e as Error).message; }
   if (!inputErr && buy !== null && key && buy > BigInt(key.rules.perTradeLamports)) inputErr = `First buy is above this key's per-trade limit (${sol(key.rules.perTradeLamports)} SOL)`;
+  // the program lends the create up to CREATE_BUDGET (API launch.ts) from the wallet; the unused part comes back
+  const need = buy !== null ? CREATE_BUDGET + buy + (buy * 2n) / 100n : null;
+  if (!inputErr && need !== null && w.balances && BigInt(w.balances.vault.spendableLamports) < need) inputErr = `Launching needs ${sol(need.toString())} SOL in this wallet: the first buy plus up to 0.02 SOL for pump.fun's creation (about 0.004 SOL is used, the rest stays in your wallet)`;
   const nameErr = f.name && new TextEncoder().encode(f.name).length > 32 ? "Name: up to 32 bytes" : null;
   const symErr = f.symbol && !/^[A-Za-z0-9$._-]{1,10}$/.test(f.symbol) ? "Ticker: up to 10 letters / digits" : null;
   const ready = key && f.name.trim() && f.symbol && image && !nameErr && !symErr && !inputErr && buy !== null;
@@ -255,7 +278,7 @@ function LaunchForm({ onLaunched }: { onLaunched(): void }) {
             </div>
           </div>
         </div>
-        <p className="mt-4 text-caption-1-regular text-text-tertiary">Creation costs about 0.004 SOL. Creator fees collect into this wallet; a share of them buys back and burns $ENSHRINC.</p>
+        <p className="mt-4 text-caption-1-regular text-text-tertiary">Creation costs about 0.004 SOL; the wallet needs 0.02 SOL on top of the first buy at launch, the unused part stays in it. Creator fees collect into this wallet; a share of them buys back and burns $ENSHRINC.</p>
         {err && <Callout tone="error" className="mt-3">{err}</Callout>}
         {step && <Callout tone="info" className="mt-3"><span className="inline-flex items-center gap-2"><Spinner />{step}</span></Callout>}
         <Button className="mt-4 h-14 w-full rounded-full text-[17px]" leadingIcon={RiRocket2Line} disabled={!ready || !!step || w.cfg.pause.trading} onClick={() => void launch()}>{w.cfg.pause.trading ? "Trading is paused" : "Launch on pump.fun"}</Button>

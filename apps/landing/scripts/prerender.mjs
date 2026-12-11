@@ -17,6 +17,8 @@ writeFileSync(file, html.replace('<div id="root"></div>', `<div id="root">${rend
 console.log('prerendered', file)
 
 /* ── docs ─────────────────────────────────────────────────────────────── */
+/** marked output is HTML-escaped; text that gets escaped again (meta tags, TOC) needs plain text */
+const unent = (t) => t.replace(/&#39;|&quot;|&lt;|&gt;|&amp;/g, (m) => ({ '&#39;': "'", '&quot;': '"', '&lt;': '<', '&gt;': '>', '&amp;': '&' })[m])
 const SRC = path.resolve(root, '../../docs/user')
 const SITE = 'https://enshrinc.com'
 const slugOf = (md) => md.replace(/(^|\/)README\.md$/, '').replace(/\.md$/, '')
@@ -49,7 +51,7 @@ for (const p of pages) {
       heading({ tokens, depth }) {
         const text = this.parser.parseInline(tokens)
         const id = idOf(text)
-        if (depth === 2) toc.push({ id, text: text.replace(/<[^>]+>/g, '') })
+        if (depth === 2) toc.push({ id, text: unent(text.replace(/<[^>]+>/g, '')) })
         return `<h${depth} id="${id}">${text}</h${depth}>\n`
       },
       link({ href, title, tokens }) {
@@ -68,9 +70,10 @@ for (const p of pages) {
     },
   })
   const body = marked.parse(md)
-  const h1 = /<h1[^>]*>(.*?)<\/h1>/.exec(body)?.[1]?.replace(/<[^>]+>/g, '') ?? p.title
+  const h1 = unent(/<h1[^>]*>(.*?)<\/h1>/.exec(body)?.[1]?.replace(/<[^>]+>/g, '') ?? p.title)
   const firstP = /<p>([\s\S]*?)<\/p>/.exec(body)?.[1]?.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() ?? ''
-  const description = firstP.length > 155 ? firstP.slice(0, 152).replace(/\s\S*$/, '') + '…' : firstP
+  const plain = unent(firstP)
+  const description = plain.length > 155 ? plain.slice(0, 152).replace(/\s\S*$/, '') + '…' : plain
   const doc = { slug: p.slug, title: p.title, html: body, group: p.group, toc, source: p.md, description }
   const page = template
     .replaceAll('%TITLE%', esc(`${h1} · Enshrinc docs`))

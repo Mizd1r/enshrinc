@@ -27,6 +27,8 @@ Your SHRINCS key never leaves your browser, and session keys cannot take your mo
 * **Trade** with session keys: per-trade and daily limits, allowed tokens and routes, max slippage, expiry. Network
   fees are paid by Enshrinc, the session key holds 0 SOL.
 * **Revoke** any session key with one click.
+* **Launch** a pump.fun coin from your wallet under on-chain dev rules buyers can check:
+  [Enshrinc Launch](launch/launch.md).
 
 ## Start
 

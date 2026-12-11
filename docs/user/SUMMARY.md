@@ -19,6 +19,10 @@
 * [Trade in the terminal](trading/terminal.md)
 * [Tiers and fees](trading/tiers.md)
 
+## Launch
+
+* [Launch a coin the dev can't dump](launch/launch.md)
+
 ## Security
 
 * [How your wallet is protected](security/how-it-works.md)

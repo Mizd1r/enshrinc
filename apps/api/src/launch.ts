@@ -160,7 +160,7 @@ export async function quoteLaunch(c: Ctx, u: User, b: LaunchBody) {
   const left = dailyLeft(sess, now);
   if (CREATE_BUDGET + buy > left) throw ruleViolation("daily_limit", `Over today's limit (${Number(left) / 1e9} SOL left; launching reserves 0.02 SOL)`);
   const rent = await c.chain.conn.getMinimumBalanceForRentExemption(VAULT.LEN);
-  if (BigInt(vaultInfo.lamports - rent) < CREATE_BUDGET + buy + (buy * 2n) / 100n) throw bad("Not enough SOL in the wallet");
+  if (BigInt(vaultInfo.lamports - rent) < CREATE_BUDGET + buy + (buy * 2n) / 100n) throw bad(`Not enough SOL in the wallet: launching needs ${Number(CREATE_BUDGET + buy + (buy * 2n) / 100n) / 1e9} SOL (the first buy plus up to ${Number(CREATE_BUDGET) / 1e9} SOL for pump.fun's creation; the unused part stays in the wallet)`);
 
   const relayer = c.chain.relayer.publicKey;
   const [wsol] = P.wsolPda(vault);
@@ -316,6 +316,16 @@ export async function publicLaunch(c: Ctx, mintStr: string) {
   const devAta = ata(l.vault, mint, TOKEN_2022_PROGRAM);
   const [mintInfo, devTok, cfgInfo] = await c.chain.conn.getMultipleAccountsInfo([mint, devAta, P.launchCfgPda()], "confirmed");
   const supply = mintInfo ? rd64(mintInfo.data, 36) : 0n;
+  // no row (launched through another API instance, or the insert was lost): name / ticker / uri from the mint's
+  // Token-2022 metadata, and our hosted metadata JSON when the uri points at this API
+  if (!row && mintInfo) {
+    const tm = tokenMetadata(mintInfo.data);
+    if (tm) {
+      meta = { name: tm.name, symbol: tm.symbol };
+      const id = tm.uri.startsWith(`${c.env.publicApiUrl}/l/`) ? tm.uri.split("/").pop()! : null;
+      if (id) meta = { ...meta, ...(await asset(c, id).then((a) => JSON.parse(a.body.toString())).catch(() => ({}))) };
+    }
+  }
   const devHolding = devTok ? rd64(devTok.data, 64) : 0n;
   const cfg = cfgInfo ? decodeLaunchCfg(cfgInfo.data) : null;
   const vInfo = await c.chain.conn.getAccountInfo(l.vault, "confirmed");
@@ -353,6 +363,23 @@ export async function publicLaunch(c: Ctx, mintStr: string) {
   };
   await kvJson.set(c.kv, `launchpage:${mintStr}`, out, 30);
   return out;
+}
+
+/** Token-2022 TokenMetadata extension (type 19) of a mint account: name, symbol, uri. */
+export function tokenMetadata(d: Uint8Array): { name: string; symbol: string; uri: string } | null {
+  if (d.length <= 166 || d[165] !== 1) return null;
+  const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  for (let o = 166; o + 4 <= d.length;) {
+    const type = dv.getUint16(o, true), len = dv.getUint16(o + 2, true);
+    if (type === 19) {
+      let p = o + 4 + 64;
+      const str = () => { const n = dv.getUint32(p, true); const v = new TextDecoder().decode(d.subarray(p + 4, p + 4 + n)); p += 4 + n; return v; };
+      try { return { name: str(), symbol: str(), uri: str() }; } catch { return null; }
+    }
+    if (type === 0 && len === 0) return null;
+    o += 4 + len;
+  }
+  return null;
 }
 
 function bs58decode(s: string): Uint8Array {
