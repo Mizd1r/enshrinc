@@ -5,18 +5,13 @@ import { DashboardSlot } from '@/components/dashboard-slot'
 import { APP_URL, DOCS_URL, Reveal, Rule, VERIFY_URL, Words, X_URL } from '@/components/frame'
 import { Fluted } from '@/components/glass'
 import { cn } from '@/lib/utils'
-
-const links = [
-  ['Features', '#features'],
-  ['How it works', '#how'],
-  ['Security', '#security'],
-  ['Tiers', '#tiers'],
-  ['FAQ', '#faq'],
-] as const
+import { SECTIONS, goTo, useActiveSection, useInitialHash } from '@/lib/sections'
 
 export function Nav() {
   const [scrolled, setScrolled] = useState(false)
   const [open, setOpen] = useState(false)
+  const active = useActiveSection()
+  useInitialHash()
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 8)
     on(); window.addEventListener('scroll', on, { passive: true })
@@ -24,28 +19,38 @@ export function Nav() {
   }, [])
   return (
     <header className={cn('sticky top-0 z-50 border-b transition-colors duration-300', scrolled || open ? 'border-line bg-background/90 backdrop-blur-md' : 'border-transparent bg-background')}>
-      <div className="flex h-[62px] items-center justify-between px-5 md:px-6">
-        <a href="#top" aria-label="Enshrinc home"><Logo /></a>
-        <nav className="absolute left-1/2 hidden -translate-x-1/2 gap-6 lg:flex">
-          {links.map(([t, h]) => (
-            <a key={h} href={h} className="text-[14px] leading-[21px] text-soft transition-colors hover:text-ink">{t}</a>
+      <div className="flex h-[62px] items-center justify-between gap-4 px-5 md:px-6">
+        <a href="#top" onClick={e => goTo('top', e)} aria-label="Enshrinc home"><Logo /></a>
+        <nav aria-label="Sections" className="hidden items-center gap-[18px] xl:flex">
+          {SECTIONS.map(s => (
+            <a key={s.id} href={`#${s.id}`} onClick={e => goTo(s.id, e)} aria-current={active === s.id ? 'location' : undefined}
+              className={cn('relative whitespace-nowrap text-[14px] leading-[21px] transition-colors hover:text-ink', active === s.id ? 'text-ink' : 'text-soft')}>
+              {s.label}
+              <span className={cn('absolute -bottom-[21px] left-0 h-[2px] w-full origin-left bg-brand transition-transform duration-300', active === s.id ? 'scale-x-100' : 'scale-x-0')} />
+            </a>
           ))}
         </nav>
         <div className="flex items-center gap-3">
           <a href={X_URL} target="_blank" rel="noreferrer" aria-label="Enshrinc on X" title="Enshrinc on X" className="btn btn-light btn-sm w-9 px-0"><svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" /></svg></a>
           <a href={APP_URL} className="btn btn-primary btn-sm hidden sm:inline-flex">Open app</a>
-          <button className="grid size-9 place-items-center rounded-md lg:hidden" aria-label="Menu" onClick={() => setOpen(o => !o)}>
+          <button className="grid size-9 place-items-center rounded-md xl:hidden" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
             {open ? <X className="size-5" /> : <Menu className="size-5" />}
           </button>
         </div>
       </div>
       {open && (
-        <div className="border-t border-line px-5 pb-5 lg:hidden">
-          {links.map(([t, h]) => (
-            <a key={h} href={h} onClick={() => setOpen(false)} className="block border-b border-line py-3.5 text-[15px] text-ink">{t}</a>
+        <nav aria-label="Sections" className="max-h-[calc(100dvh-62px)] overflow-y-auto border-t border-line px-5 pb-5 xl:hidden">
+          {SECTIONS.map(s => (
+            <a key={s.id} href={`#${s.id}`} onClick={e => { setOpen(false); goTo(s.id, e) }}
+              className={cn('flex items-center justify-between border-b border-line py-3.5 text-[15px]', active === s.id ? 'text-brand' : 'text-ink')}>
+              {s.label}{active === s.id && <span className="size-1.5 rounded-full bg-brand" />}
+            </a>
           ))}
-          <a href={APP_URL} className="btn btn-primary mt-4 w-full">Open app</a>
-        </div>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <a href={DOCS_URL} target="_blank" rel="noreferrer" className="btn btn-light">User guide</a>
+            <a href={APP_URL} className="btn btn-primary">Open app</a>
+          </div>
+        </nav>
       )}
     </header>
   )

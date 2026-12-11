@@ -4,6 +4,7 @@ import { Logo } from '@/components/brand'
 import { APP_URL, DOCS_URL, EXPLORER_URL, GITHUB_URL, X_URL, Head, Reveal, Rule, VERIFY_URL, Words } from '@/components/frame'
 import { Fluted } from '@/components/glass'
 import { cn } from '@/lib/utils'
+import { SECTIONS, goTo } from '@/lib/sections'
 
 /* ── Tiers (Wyper pricing) ─────────────────────────────────────────────────── */
 
@@ -119,29 +120,37 @@ export function Cta() {
 }
 
 export function Footer() {
-  const cols = [
-    ['Product', [['Features', '#features'], ['How it works', '#how'], ['Security', '#security'], ['Tiers', '#tiers'], ['FAQ', '#faq']]],
-    ['Resources', [['App', APP_URL], ['User guide', DOCS_URL], ['GitHub', GITHUB_URL], ['Verified build', VERIFY_URL], ['Program on Explorer', EXPLORER_URL], ['X (Twitter)', X_URL]]],
-  ] as const
+  const resources = [['Open app', APP_URL], ['User guide', DOCS_URL], ['GitHub', GITHUB_URL], ['Verified build', VERIFY_URL], ['Program on Explorer', EXPLORER_URL]] as const
+  const link = 'text-[14px] text-soft transition-colors hover:text-ink'
   return (
     <footer className="relative overflow-hidden">
       <Fluted tone="foot" ribs={24} className="top-auto h-[62%]" />
-      <div className="relative grid gap-10 px-6 pb-[200px] pt-10 md:grid-cols-[1.6fr_1fr_1fr] md:pb-[260px]">
-      <div>
-        <Logo />
-        <p className="mt-4 text-[14px] text-soft">© 2026 Enshrinc contributors · MIT</p>
-        <p className="mt-2 max-w-[320px] text-[13px] leading-5 text-muted-foreground">Not financial advice. Smart contracts carry risk; an external audit is on the roadmap.</p>
-      </div>
-      {cols.map(([h, ls]) => (
-        <div key={h}>
-          <p className="eyebrow">{h}</p>
+      <div className="relative grid gap-10 px-6 pb-[200px] pt-10 sm:grid-cols-2 md:grid-cols-[1.4fr_1fr_1fr_1fr] md:pb-[260px]">
+        <div>
+          <a href="#top" onClick={e => goTo('top', e)} aria-label="Back to top"><Logo /></a>
+          <p className="mt-4 text-[14px] text-soft">© 2026 Enshrinc contributors · MIT</p>
+          <p className="mt-2 max-w-[320px] text-[13px] leading-5 text-muted-foreground">Not financial advice. Smart contracts carry risk; an external audit is on the roadmap.</p>
+        </div>
+        <div>
+          <p className="eyebrow">Product</p>
           <ul className="mt-4 space-y-2.5">
-            {ls.map(([t, u]) => (
-              <li key={t}><a href={u} {...(u.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})} className="text-[14px] text-soft transition-colors hover:text-ink">{t}</a></li>
-            ))}
+            {SECTIONS.map(s => <li key={s.id}><a href={`#${s.id}`} onClick={e => goTo(s.id, e)} className={link}>{s.label}</a></li>)}
           </ul>
         </div>
-      ))}
+        <div>
+          <p className="eyebrow">Resources</p>
+          <ul className="mt-4 space-y-2.5">
+            {resources.map(([t, u]) => <li key={t}><a href={u} {...(u === APP_URL ? {} : { target: '_blank', rel: 'noreferrer' })} className={link}>{t}</a></li>)}
+          </ul>
+        </div>
+        <div>
+          <p className="eyebrow">Community</p>
+          <ul className="mt-4 space-y-2.5">
+            <li><a href={X_URL} target="_blank" rel="noreferrer" className={link}>X (Twitter) · @Enshrinc</a></li>
+            <li><a href={`${GITHUB_URL}/blob/main/SECURITY.md`} target="_blank" rel="noreferrer" className={link}>Report a vulnerability</a></li>
+            <li><a href="#top" onClick={e => goTo('top', e)} className={link}>Back to top ↑</a></li>
+          </ul>
+        </div>
       </div>
     </footer>
   )
