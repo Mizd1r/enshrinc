@@ -140,7 +140,7 @@ export function Footer() {
         <div>
           <p className="eyebrow">Resources</p>
           <ul className="mt-4 space-y-2.5">
-            {resources.map(([t, u]) => <li key={t}><a href={u} {...(u === APP_URL ? {} : { target: '_blank', rel: 'noreferrer' })} className={link}>{t}</a></li>)}
+            {resources.map(([t, u]) => <li key={t}><a href={u} {...(u === APP_URL || u === DOCS_URL ? {} : { target: '_blank', rel: 'noreferrer' })} className={link}>{t}</a></li>)}
           </ul>
         </div>
         <div>

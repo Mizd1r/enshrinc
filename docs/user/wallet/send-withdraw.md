@@ -2,7 +2,7 @@
 
 Every transfer out of your Enshrinc wallet needs a SHRINCS signature made in your browser.
 
-1. On the Wallet page press **Send / Withdraw**.
+1. On the Dashboard press **Withdraw**.
 2. Choose the token, paste the recipient's Solana address and enter the amount.
 3. Press **Review & sign** and check the details.
 4. Unlock the key with your device password (or the 24 words) and sign.

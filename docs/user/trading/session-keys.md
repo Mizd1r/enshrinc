@@ -6,7 +6,7 @@ It holds 0 SOL: Enshrinc pays the network fees.
 
 ## Create a key
 
-1. Open **Keys** and press **Create a key**.
+1. Open **Keys** and press **New key**.
 2. Pick a preset or set the rules yourself:
 
 | Preset | Tokens | Routes | Per trade | Per day | Slippage | Lifetime |
@@ -42,5 +42,5 @@ once depends on your [tier](tiers.md).
 * **Revoke**: signs with SHRINCS. The key stops working at once.
 * **Quick revoke (Privy)**: revokes with your Privy login wallet, no SHRINCS needed. Revoking only closes access, so the
   guardian is allowed to do it.
-* **Show / copy key**: export the key to use it on another device. Anyone with it can trade within its rules until you
+* **Reveal key** / **Copy key**: export the key to use it on another device. Anyone with it can trade within its rules until you
   revoke it.

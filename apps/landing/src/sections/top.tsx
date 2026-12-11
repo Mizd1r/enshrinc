@@ -47,7 +47,7 @@ export function Nav() {
             </a>
           ))}
           <div className="mt-4 grid grid-cols-2 gap-2">
-            <a href={DOCS_URL} target="_blank" rel="noreferrer" className="btn btn-light">User guide</a>
+            <a href={DOCS_URL} className="btn btn-light">User guide</a>
             <a href={APP_URL} className="btn btn-primary">Open app</a>
           </div>
         </nav>

@@ -1,0 +1,25 @@
+/* Typography of the rendered Markdown (docs/user). */
+.doc { color: #262626; font-size: 16px; line-height: 1.7; }
+.doc h1 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; color: #0a0a0a; font-size: 34px; line-height: 1.15; margin: 0 0 20px; }
+@media (min-width: 768px) { .doc h1 { font-size: 42px; } }
+.doc h2 { font-family: var(--font-display); font-weight: 600; color: #0a0a0a; font-size: 24px; line-height: 1.25; margin: 44px 0 12px; scroll-margin-top: 80px; }
+.doc h3 { font-weight: 600; color: #0a0a0a; font-size: 18px; margin: 28px 0 8px; scroll-margin-top: 80px; }
+.doc p { margin: 12px 0; }
+.doc a { color: #5e25e4; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(94, 37, 228, .35); }
+.doc a:hover { text-decoration-color: #5e25e4; }
+.doc strong { color: #0a0a0a; font-weight: 600; }
+.doc ul, .doc ol { margin: 12px 0; padding-left: 22px; }
+.doc ul { list-style: disc; } .doc ol { list-style: decimal; }
+.doc li { margin: 6px 0; } .doc li::marker { color: #7c42fa; }
+.doc code { font-family: var(--font-mono); font-size: .88em; background: #f3edff; color: #3b1a8f; padding: 1px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+.doc pre { background: #0a0a0a; color: #f5f5f5; padding: 16px 18px; border-radius: 8px; overflow-x: auto; margin: 16px 0; font-size: 14px; line-height: 1.6; }
+.doc pre code { background: none; color: inherit; padding: 0; }
+.doc blockquote { border-left: 2px solid #7c42fa; padding-left: 16px; color: #525252; margin: 16px 0; }
+.doc table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; display: block; overflow-x: auto; }
+.doc th, .doc td { border: 1px solid rgba(10, 10, 10, .09); padding: 8px 12px; text-align: left; vertical-align: top; }
+.doc th { background: #fafafa; font-weight: 600; color: #0a0a0a; }
+.doc hr { border: 0; border-top: 1px solid rgba(10, 10, 10, .09); margin: 32px 0; }
+.doc .hint { border: 1px solid rgba(10, 10, 10, .09); border-left-width: 3px; border-radius: 6px; padding: 4px 16px; margin: 18px 0; background: #fcfbff; }
+.doc .hint-info { border-left-color: #7c42fa; }
+.doc .hint-warning, .doc .hint-danger { border-left-color: #d97706; background: #fffbf2; }
+.doc .hint-success { border-left-color: #16a34a; }

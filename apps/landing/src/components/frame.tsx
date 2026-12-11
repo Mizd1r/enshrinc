@@ -88,9 +88,10 @@ export function Head({ eyebrow, title, lede, className }: { eyebrow: string; tit
   )
 }
 
-export const APP_URL = 'https://app.enshrinc.com'
+/** "Open app": /login opens the Privy window right away (a logged-in user lands on the dashboard). */
+export const APP_URL = 'https://app.enshrinc.com/login'
 export const X_URL = 'https://x.com/Enshrinc'
-export const DOCS_URL = 'https://github.com/Mizd1r/enshrinc/tree/main/docs/user'
+export const DOCS_URL = '/docs/'
 export const GITHUB_URL = 'https://github.com/Mizd1r/enshrinc'
 export const VERIFY_URL = 'https://verify.osec.io/status/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT'
 export const EXPLORER_URL = 'https://explorer.solana.com/address/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT'

@@ -10,7 +10,7 @@ linked to your login and stops if they do not.
 ## Session keys on the new device
 
 Session keys live on the device that created them. To trade from another device, either create a new key there, or use
-**Show / copy key** on the old device and **Import a session key** on the new one (Keys page).
+**Copy key** on the old device and **Import key** on the new one (Keys page).
 
 ## Remove the key from a device
 

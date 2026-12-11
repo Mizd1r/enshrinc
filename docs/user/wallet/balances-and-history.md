@@ -4,7 +4,7 @@
 
 * **Total balance** in US dollars.
 * **Assets**: SOL and every token in the wallet, with amounts and USD value.
-* Buttons: **Receive**, **Send / Withdraw**, **Swap & trade**, **Session keys**.
+* Buttons: **Receive**, **Withdraw**, **Swap & trade**, **Session keys**.
 * **Recent activity**: the latest operations.
 
 ## History page

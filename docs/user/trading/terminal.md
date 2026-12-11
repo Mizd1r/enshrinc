@@ -4,7 +4,7 @@ You need a [session key](session-keys.md) on this device.
 
 ## Find a token
 
-Open **Terminal** and paste a token address (CA) or search by name. The token card shows price, market cap, liquidity,
+Open **Trade** and paste a token address (CA) or search by name. The token card shows price, market cap, liquidity,
 stage (pump.fun bonding curve or migrated) and a price chart.
 
 {% hint style="info" %}
@@ -14,8 +14,8 @@ Token names, tickers and pictures come from third parties and can be fake. Alway
 ## Buy or sell
 
 1. Choose **Buy** or **Sell** and the session key to use (the list shows how much of its daily limit is left).
-2. Enter the amount, or use the presets: 0.05 / 0.1 / 0.25 / 0.5 / 1 SOL for buys, 25 / 50 / 75 / 100 % of your holding for sells.
-3. Set slippage (it cannot exceed the key's maximum).
+2. Enter the amount, or use the presets: 0.05 / 0.1 / 0.5 / 1 SOL for buys, 25 / 50 / 75 / 100 % of your holding for sells.
+3. Set slippage with the slider (above the key's maximum the trade is blocked, and the app says which rule).
 4. Get a quote: you see the expected amount, the platform fee and the price impact. The network fee is paid by Enshrinc.
 5. Confirm. The session key signs in your browser and you get a link to the transaction.
 

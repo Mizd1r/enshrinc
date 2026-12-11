@@ -2,7 +2,7 @@
 
 Your Enshrinc wallet has a normal Solana address. Send to it from **any** wallet or exchange.
 
-1. On the **Wallet** page press **Receive**.
+1. On the **Dashboard** press **Receive**.
 2. Copy the address or scan the QR code.
 3. Send SOL or any SPL token (USDC, memecoins, …) to it.
 
