@@ -51,7 +51,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
       components: { securitySchemes: { privy: { type: "http", scheme: "bearer", description: "Privy access token" } } },
       tags: [
         { name: "public" }, { name: "account" }, { name: "vault" }, { name: "actions", description: "SHRINCS-signed owner actions" },
-        { name: "trading", description: "Session-key swaps through the relayer" }, { name: "launch", description: "Enshrinc Launch (hidden update: 404 while switched off)" }, { name: "token", description: "$ENSHRINC" }, { name: "hooks" },
+        { name: "trading", description: "Session-key swaps through the relayer" }, { name: "token", description: "$ENSHRINC" }, { name: "hooks" },
       ],
     },
   });
@@ -307,12 +307,13 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
   });
 
   // ---------------- Enshrinc Launch (hidden update) ----------------
+  // Kept out of the public OpenAPI spec (hide) while hidden updates must leave no trace; every route 404s unless switched on.
   const launchOn = (req: FastifyRequest) => requireFeature(c, req, "launch");
   app.post("/v1/launch/metadata", {
     onRequest: launchOn,
     bodyLimit: 1_600_000,
     schema: {
-      tags: ["launch"], security: sec, summary: "Upload coin metadata (name, ticker, image, links)", description: "Hosted by this API; returns the `uri` for the launch.",
+      hide: true, tags: ["launch"], security: sec, summary: "Upload coin metadata (name, ticker, image, links)", description: "Hosted by this API; returns the `uri` for the launch.",
       body: strict({ name: str(), symbol: str(), description: str(), website: str(), twitter: str(), telegram: str(), image: str("data:image/...;base64,...") }, ["name", "symbol", "image"]),
       response: { 200: obj({ uri: str(), image: str() }), ...errors },
     },
@@ -327,7 +328,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
   app.post("/v1/launch/quote", {
     onRequest: launchOn,
     schema: {
-      tags: ["launch"], security: sec, summary: "Build the launch transaction (create on pump.fun with the vault as creator + first buy)",
+      hide: true, tags: ["launch"], security: sec, summary: "Build the launch transaction (create on pump.fun with the vault as creator + first buy)",
       description: "Sign `tx.message` with the session key AND the new mint keypair, then POST /v1/tx/{id}/submit.",
       body: strict({ vault: b58(), sessionKey: b58(), mint: b58("new mint keypair's public key"), name: str(), symbol: str(), uri: str(), buyLamports: u64s(), sellBps: int("max % of supply (bps) the dev may sell/withdraw per day"), noWithdraw: bool(), slippageBps: int() },
         ["vault", "sessionKey", "mint", "name", "symbol", "uri", "buyLamports", "sellBps", "noWithdraw", "slippageBps"]),
@@ -338,7 +339,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
   app.post("/v1/launch/tighten", {
     onRequest: launchOn,
     schema: {
-      tags: ["launch"], security: sec, summary: "Tighten a launch's rules (Privy wallet signs; can never loosen)",
+      hide: true, tags: ["launch"], security: sec, summary: "Tighten a launch's rules (Privy wallet signs; can never loosen)",
       body: strict({ vault: b58(), mint: b58(), sellBps: int(), noWithdraw: bool() }, ["vault", "mint", "sellBps", "noWithdraw"]), response: { 200: obj({ tx: TxToSign }), ...errors },
     },
   }, async (req) => { return L.tighten(c, await auth(req), req.body as any); });
@@ -346,7 +347,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
   app.post("/v1/launch/claim", {
     onRequest: launchOn,
     schema: {
-      tags: ["launch"], security: sec, summary: "Collect creator fees into the vault (buyback share goes to the $ENSHRINC buyback)",
+      hide: true, tags: ["launch"], security: sec, summary: "Collect creator fees into the vault (buyback share goes to the $ENSHRINC buyback)",
       body: strict({ vault: b58() }, ["vault"]), response: { 200: obj({ signature: str(), lamports: str() }), ...errors },
     },
   }, async (req) => { return L.claim(c, await auth(req), req.body as any); });
@@ -354,7 +355,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
   app.get("/v1/vaults/:address/launches", {
     onRequest: launchOn,
     schema: {
-      tags: ["launch"], security: sec, summary: "Coins launched from this vault and claimable creator fees", params: vaultParam,
+      hide: true, tags: ["launch"], security: sec, summary: "Coins launched from this vault and claimable creator fees", params: vaultParam,
       response: { 200: obj({ claimableLamports: str(), items: arr(obj({ mint: str(), name: nul(str()), symbol: nul(str()), image: nul(str()), createdAt: str(), rules: nul(obj({ sellBps: int(), noWithdraw: bool() })) })) }), ...errors },
     },
   }, async (req) => { const u = await auth(req); return L.myLaunches(c, u, (req.params as any).address); });
@@ -362,7 +363,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
   app.get("/v1/launch/:mint", {
     onRequest: launchOn,
     schema: {
-      tags: ["launch", "public"], summary: "Public coin page data: dev wallet rules, what the dev sold, transactions",
+      hide: true, tags: ["launch", "public"], summary: "Public coin page data: dev wallet rules, what the dev sold, transactions",
       params: strict({ mint: b58() }, ["mint"]),
       response: { 200: obj({}, [], { additionalProperties: true }), ...errors },
     },
