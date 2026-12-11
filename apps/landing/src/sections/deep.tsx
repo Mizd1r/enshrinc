@@ -23,7 +23,7 @@ const paths = [
 export function SignaturePaths() {
   return (
     <section id="signatures">
-      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[168px]">
+      <div className="pb-12 pt-16 md:pb-[80px] md:pt-[96px]">
         <Head eyebrow="Signature paths" title="Two ways to sign, one 48-byte key" lede="Both paths hang off the same SHRINCS public key. Use the fast one 4,096 times, then keep going on the stateless one for as long as you like." />
       </div>
       <Rule marks={[50]} />
@@ -114,7 +114,7 @@ function Cell({ title, text, children, className }: { title: string; text: strin
 export function Security() {
   return (
     <section id="security">
-      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[168px]">
+      <div className="pb-12 pt-16 md:pb-[80px] md:pt-[96px]">
         <Head eyebrow="Security model" title="Every spend path is checked on-chain" lede="No server, admin or relayer stands between you and your funds. These are rules in the program, not promises in a policy." />
       </div>
       <Rule marks={[33.333, 66.666]} />

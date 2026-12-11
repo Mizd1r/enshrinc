@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Check, Plus } from 'lucide-react'
 import { Logo } from '@/components/brand'
-import { APP_URL, DOCS_URL, EXPLORER_URL, GITHUB_URL, Head, Reveal, Rule, VERIFY_URL, Words } from '@/components/frame'
+import { APP_URL, DOCS_URL, EXPLORER_URL, GITHUB_URL, X_URL, Head, Reveal, Rule, VERIFY_URL, Words } from '@/components/frame'
 import { Fluted } from '@/components/glass'
 import { cn } from '@/lib/utils'
 
@@ -16,7 +16,7 @@ const tiers = [
 export function Tiers() {
   return (
     <section id="tiers">
-      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[168px]">
+      <div className="pb-12 pt-16 md:pb-[80px] md:pt-[96px]">
         <Head eyebrow="Tiers" title="Free to hold. Cheaper to trade." lede="Withdrawals and deposits never have a platform fee. Your tier only sets the trading fee and how many session keys you can run." />
       </div>
       <Rule marks={[33.333, 66.666]} />
@@ -70,7 +70,7 @@ export function Faq() {
   const [open, setOpen] = useState(0)
   return (
     <section id="faq">
-      <div className="pb-14 pt-28 md:pb-[72px] md:pt-[168px]">
+      <div className="pb-12 pt-16 md:pb-[56px] md:pt-[96px]">
         <Head eyebrow="FAQ" title="Everything you need to know" lede="Custody, keys, limits and what happens if we disappear. More in the user guide." />
       </div>
       <div className="mx-auto max-w-[700px] px-4 pb-24 md:pb-[120px]">
@@ -121,7 +121,7 @@ export function Cta() {
 export function Footer() {
   const cols = [
     ['Product', [['Features', '#features'], ['How it works', '#how'], ['Security', '#security'], ['Tiers', '#tiers'], ['FAQ', '#faq']]],
-    ['Resources', [['App', APP_URL], ['User guide', DOCS_URL], ['GitHub', GITHUB_URL], ['Verified build', VERIFY_URL], ['Program on Explorer', EXPLORER_URL]]],
+    ['Resources', [['App', APP_URL], ['User guide', DOCS_URL], ['GitHub', GITHUB_URL], ['Verified build', VERIFY_URL], ['Program on Explorer', EXPLORER_URL], ['X (Twitter)', X_URL]]],
   ] as const
   return (
     <footer className="relative overflow-hidden">

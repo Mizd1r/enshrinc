@@ -39,7 +39,7 @@ export function Why() {
   const f = facts[i]
   return (
     <section id="why">
-      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[168px]">
+      <div className="pb-12 pt-16 md:pb-[80px] md:pt-[96px]">
         <Head eyebrow="Why quantum-safe" title="The day the curve breaks, your vault won't" lede="Quantum computers are a question of when, not if. Funds signed for with ed25519 can't be rescued after the fact. Funds in Enshrinc never depended on it." />
       </div>
       <Rule marks={[20, 80]} />

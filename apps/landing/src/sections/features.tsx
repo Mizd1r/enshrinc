@@ -23,7 +23,7 @@ export function Features() {
 
   return (
     <section id="features">
-      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[176px]">
+      <div className="pb-12 pt-16 md:pb-[80px] md:pt-[96px]">
         <Head eyebrow="Features" title="Only you can move your money" lede="Enshrinc keeps funds in an on-chain vault that answers to one hash-based key. Trading stays fast, and withdrawals stay yours." />
       </div>
       <Rule marks={[33.333, 66.666]} />

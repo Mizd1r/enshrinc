@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Menu, X } from 'lucide-react'
 import { Logo } from '@/components/brand'
 import { DashboardSlot } from '@/components/dashboard-slot'
-import { APP_URL, DOCS_URL, Reveal, Rule, VERIFY_URL, Words } from '@/components/frame'
+import { APP_URL, DOCS_URL, Reveal, Rule, VERIFY_URL, Words, X_URL } from '@/components/frame'
 import { Fluted } from '@/components/glass'
 import { cn } from '@/lib/utils'
 
 const links = [
   ['Features', '#features'],
   ['How it works', '#how'],
-  ['App', '#app'],
   ['Security', '#security'],
   ['Tiers', '#tiers'],
   ['FAQ', '#faq'],
@@ -33,6 +32,7 @@ export function Nav() {
           ))}
         </nav>
         <div className="flex items-center gap-3">
+          <a href={X_URL} target="_blank" rel="noreferrer" aria-label="Enshrinc on X" title="Enshrinc on X" className="btn btn-light btn-sm w-9 px-0"><svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" /></svg></a>
           <a href={APP_URL} className="btn btn-primary btn-sm hidden sm:inline-flex">Open app</a>
           <button className="grid size-9 place-items-center rounded-md lg:hidden" aria-label="Menu" onClick={() => setOpen(o => !o)}>
             {open ? <X className="size-5" /> : <Menu className="size-5" />}

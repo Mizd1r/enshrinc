@@ -89,6 +89,7 @@ export function Head({ eyebrow, title, lede, className }: { eyebrow: string; tit
 }
 
 export const APP_URL = 'https://app.enshrinc.com'
+export const X_URL = 'https://x.com/Enshrinc'
 export const DOCS_URL = 'https://github.com/Mizd1r/enshrinc/tree/main/docs/user'
 export const GITHUB_URL = 'https://github.com/Mizd1r/enshrinc'
 export const VERIFY_URL = 'https://verify.osec.io/status/HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT'

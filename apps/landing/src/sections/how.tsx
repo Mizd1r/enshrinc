@@ -12,7 +12,7 @@ const steps = [
 export function How() {
   return (
     <section id="how">
-      <div className="pb-16 pt-28 md:pb-[104px] md:pt-[168px]">
+      <div className="pb-12 pt-16 md:pb-[80px] md:pt-[96px]">
         <Head eyebrow="How it works" title="From 24 words to a vault nobody else can open" lede="Three steps, all in the app. Network fees are paid for you, and there is no platform fee on deposits or withdrawals." />
       </div>
       <Rule marks={[33.333, 66.666]} />
