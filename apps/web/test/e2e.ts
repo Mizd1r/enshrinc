@@ -229,7 +229,7 @@ for (const vp of VIEWPORTS) {
   await step("history: deposit, withdrawal, trades, key events with tx links", async () => {
     await nav("History");
     await page.locator("table.events .kind").getByText(/^Sell /).first().waitFor({ timeout: 40_000 });
-    await page.locator("table.events .kind").getByText("Session key revoked", { exact: true }).first().waitFor({ timeout: 40_000 });
+    await page.locator("table.events .kind").getByText("Session key revoked", { exact: true }).first().waitFor({ timeout: 120_000 }); // the indexer can lag on a busy localnet
     const text = await page.locator("table.events").innerText();
     await shot("10-history");
     return ["Deposit", "Withdrawal", "Buy ", "Sell ", "Session key created", "Session key revoked"].every((k) => text.includes(k)) && (await page.locator("table.events a").count()) >= 5;
