@@ -1,0 +1,90 @@
+@import "../styles/globals.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@font-face { font-family: "Syne"; src: url("/fonts/syne-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Syne"; src: url("/fonts/syne-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Syne"; src: url("/fonts/syne-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+@source "../components";
+@source "./";
+
+/* Enshrinc app surfaces (reference layout: grey ground, white panel,
+   grey trays holding white tiles). Light is the default; .dark flips them. */
+:root {
+  --font-inter: "Geist Variable";
+  --font-mono-source: "Geist Mono Variable";
+  --app-ground: #f4f5f7;
+  --app-panel: #ffffff;
+  --app-tray: #f4f5f7;
+  --app-tile: #ffffff;
+  --app-line: #e8e9ed;
+  --app-ink: #0a0a0a;
+  --app-pill: #ffffff;
+  --app-up: #16a34a;
+  --app-up-soft: #dcfce7;
+  --app-down: #dc2626;
+  --app-down-soft: #fee2e2;
+  --app-warn: #b45309;
+  --app-warn-soft: #fef3c7;
+}
+.dark {
+  --app-ground: #07070b;
+  --app-panel: #0e0e14;
+  --app-tray: #16161e;
+  --app-tile: #1e1e28;
+  --app-line: #262632;
+  --app-ink: #f6f4ff;
+  --app-pill: #1a1a23;
+  --app-up: #4ade80;
+  --app-up-soft: rgba(74, 222, 128, .14);
+  --app-down: #f87171;
+  --app-down-soft: rgba(248, 113, 113, .14);
+  --app-warn: #fbbf24;
+  --app-warn-soft: rgba(251, 191, 36, .14);
+}
+
+@theme inline {
+  --color-app-ground: var(--app-ground);
+  --color-app-panel: var(--app-panel);
+  --color-app-tray: var(--app-tray);
+  --color-app-tile: var(--app-tile);
+  --color-app-line: var(--app-line);
+  --color-app-ink: var(--app-ink);
+  --color-app-pill: var(--app-pill);
+  --color-up: var(--app-up);
+  --color-up-soft: var(--app-up-soft);
+  --color-down: var(--app-down);
+  --color-down-soft: var(--app-down-soft);
+  --color-warn: var(--app-warn);
+  --color-warn-soft: var(--app-warn-soft);
+  --font-display: "Syne", var(--font-inter), sans-serif;
+}
+
+html, body { background: var(--app-ground); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+.num { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+
+/* entrance used by screens (BoardUI motion: fade + scale + small blur) */
+@keyframes screen-in { from { opacity: 0; transform: translateY(6px) scale(.995); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+.screen-in { animation: screen-in .45s cubic-bezier(.22,1,.36,1) both; }
+@keyframes tick-in { from { opacity: 0; transform: translateY(-40%); } to { opacity: 1; transform: none; } }
+.tick-in { animation: tick-in .4s cubic-bezier(.22,1,.36,1) both; }
+@keyframes flash-up { 0% { background: var(--app-up-soft); } 100% { background: transparent; } }
+.flash-up { animation: flash-up 1.6s ease-out; }
+/* hatched bars (reference "Market leaders") */
+.hatch { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.16) 0 2px, transparent 2px 9px); }
+@media (prefers-reduced-motion: reduce) { .screen-in, .tick-in, .flash-up { animation: none; } }
+
+/* fluted glass (same recipe as the landing page) */
+@property --gx { syntax: '<percentage>'; inherits: true; initial-value: 50%; }
+@property --gx2 { syntax: '<percentage>'; inherits: true; initial-value: 30%; }
+.fluted { position: absolute; inset: 0; display: flex; pointer-events: none; animation: glass-a 11s ease-in-out infinite alternate, glass-b 17s ease-in-out infinite alternate; }
+@keyframes glass-a { 0% { --gx: 20%; } 100% { --gx: 80%; } }
+@keyframes glass-b { 0% { --gx2: 85%; } 100% { --gx2: 15%; } }
+.fluted > span { position: relative; flex: 1 1 0; background-image: var(--glass); background-size: calc(var(--n) * 100%) 100%; background-position: calc((var(--i) + .42) / (var(--n) - 1) * 100%) 0; }
+.fluted > span::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(255,255,255,.26) 0%, rgba(255,255,255,0) 28%, rgba(255,255,255,0) 72%, rgba(20,0,60,.22) 100%); }
+.fluted-brand { --glass: radial-gradient(40% 70% at var(--gx) 85%, #f2e8fc 0%, #ac7ffb 22%, #7c42fa 45%, rgba(48,5,157,0) 85%), radial-gradient(30% 60% at var(--gx2) 15%, rgba(172,127,251,.55), rgba(172,127,251,0) 80%), linear-gradient(180deg, #0a002d 0%, #30059d 55%, #5e25e4 100%); }
+@media (prefers-reduced-motion: reduce) { .fluted { animation: none; } }
+@keyframes pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); } }
+.pop { animation: pop .7s cubic-bezier(.3,1.4,.5,1) both; }
