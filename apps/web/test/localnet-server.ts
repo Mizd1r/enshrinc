@@ -58,11 +58,12 @@ const router: RouteBuilder = {
   },
 };
 const M = mint.publicKey.toBase58();
-const prices = new Map<string, number>([[WSOL_MINT.toBase58(), 100], [M, 0.0000133]]);
+// the mock pool trades 1 token (6 decimals) for 0.1 SOL, so ~$10.6 keeps positions near cost
+const prices = new Map<string, number>([[WSOL_MINT.toBase58(), 100], [M, 10.6]]);
 // hostile metadata on purpose: the UI must show it as text
 const info = (m: string): TokenInfo => ({
   mint: m, name: m === M ? `Test <img src=x onerror="window.__xss=1"> Coin` : "Unknown", symbol: m === M ? "TEST<script>" : "?", decimals: 6, icon: null, tokenProgram: TOKEN_PROGRAM.toBase58(),
-  priceUsd: prices.get(m) ?? null, mcapUsd: 13_300, liquidityUsd: 4_200, stage: "bonding_curve", launchpad: "pump.fun", verified: false,
+  priceUsd: prices.get(m) ?? null, mcapUsd: 10_600_000, liquidityUsd: 418_000, stage: "bonding_curve", launchpad: "pump.fun", verified: false,
   links: { website: "https://example.com/", twitter: null, telegram: null }, priceChange24h: 12.5,
 });
 const market: Market = {
@@ -85,7 +86,7 @@ c.poke = (v) => indexer.poke(v);
 // synthetic candles so the chart renders offline
 const now = Math.floor(Date.now() / 1000);
 for (const r of ["1h", "6h", "24h", "7d"]) {
-  const candles = Array.from({ length: 96 }, (_, i) => { const p = 0.00001 * (1 + 0.35 * Math.sin(i / 9) + i / 300); return [now - (96 - i) * 900, p, p * 1.02, p * 0.98, p * 1.01, 1000 + i]; });
+  const candles = Array.from({ length: 96 }, (_, i) => { const p = 8 * (1 + 0.35 * Math.sin(i / 9) + i / 300); return [now - (96 - i) * 900, p, p * 1.02, p * 0.98, p * 1.01, 1000 + i]; });
   await kvJson.set(kv, `chart:${M}:${r}`, { pool: "mock", candles }, 86400);
 }
 const app = await buildApp(c, { logger: false });

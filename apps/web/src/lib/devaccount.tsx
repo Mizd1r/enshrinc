@@ -21,9 +21,10 @@ export default function DevAccount({ children }: { children: ReactNode }) {
   const address = useMemo(() => bs58.encode(ed25519.getPublicKey(seed)), [seed]);
   const user = new URLSearchParams(location.search).get("devuser") ?? sessionStorage.getItem("devuser") ?? "tester";
   sessionStorage.setItem("devuser", user);
+  const lbl = new URLSearchParams(location.search).get("devlabel"); if (lbl) sessionStorage.setItem("devlabel", lbl);
   setAuth(async () => (authed ? `Dev ${user}:${address}` : null));
   const acc: Account = {
-    ready: true, authenticated: authed, walletsReady: true, label: `${user} (local test)`,
+    ready: true, authenticated: authed, walletsReady: true, label: new URLSearchParams(location.search).get("devlabel") ?? sessionStorage.getItem("devlabel") ?? user,
     login: () => { sessionStorage.setItem("devauth", "1"); setAuthed(true); },
     logout: async () => { sessionStorage.removeItem("devauth"); setAuthed(false); },
     wallets: authed ? [{
