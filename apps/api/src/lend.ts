@@ -453,9 +453,19 @@ export async function sweep(c: Ctx, address: string) {
     const mi = await c.chain.conn.getAccountInfo(mint, "confirmed");
     const tp = mi?.owner ?? TOKEN_PROGRAM;
     const relayer = c.chain.relayer.publicKey;
-    await c.relay.sendOwn([createAtaIdempotent(relayer, vault, mint, tp), c.chain.program.mandateSweep(pk, vault, mint, tp)], {
-      cu: 60_000, priority: s.relayer.priorityMicroLamports, kind: "lend_sweep", vault: m.vault, userId: null, budget: s.relayer.dailyBudgetLamports,
-    });
+    // right after the close a load-balanced RPC may still simulate on a node that has not seen it
+    // (MANDATE_CLOSED in preflight): a rejected preflight costs nothing, so retry a few times
+    for (let t = 0; ; t++) {
+      try {
+        await c.relay.sendOwn([createAtaIdempotent(relayer, vault, mint, tp), c.chain.program.mandateSweep(pk, vault, mint, tp)], {
+          cu: 60_000, priority: s.relayer.priorityMicroLamports, kind: "lend_sweep", vault: m.vault, userId: null, budget: s.relayer.dailyBudgetLamports,
+        });
+        break;
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === "tx_rejected") || t >= 5) throw e;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
     c.poke(m.vault);
   }
   return { done: false };

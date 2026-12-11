@@ -79,8 +79,9 @@ solana-verify verify-from-repo https://github.com/Mizd1r/enshrinc -y -u https://
 solana-verify remote submit-job --program-id HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT --uploader <upgrade-authority-pubkey>
 ```
 
-Upgrades: `solana program write-buffer` + `solana program upgrade` (the CLI extends the program account first when the
-new build is larger). Check that the buffer content matches the build before `upgrade`, and close leftover buffers
+Upgrades: `solana program write-buffer` + `solana program upgrade`. When the new build is larger, run
+`solana program extend <PROGRAM_ID> <added bytes>` first (the upgrade does not extend by itself and fails with
+"ProgramData account not large enough"), and send the upgrade in a later slot than the extend. Check that the buffer content matches the build before `upgrade`, and close leftover buffers
 (`solana program show --buffers`, `solana program close <buffer>`).
 
 ## 2. Server packages

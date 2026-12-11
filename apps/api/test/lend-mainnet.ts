@@ -58,7 +58,7 @@ const relayer0 = await conn.getBalance(chain.relayer.publicKey);
 console.log(`test key ${testKey.publicKey} holds ${start / 1e9} SOL; relayer ${relayer0 / 1e9} SOL; coin ${coin}`);
 
 // ---- three modes on this instance ----
-const login = await c.admin.login(process.env.ADMIN_TEST_PASSWORD ?? "", "127.0.0.1");
+const login = await c.admin.login(process.env.ADMIN_TEST_PASSWORD_FILE ? readFileSync(process.env.ADMIN_TEST_PASSWORD_FILE, "utf8").trim() : process.env.ADMIN_TEST_PASSWORD ?? "", "127.0.0.1");
 const preview = login.ok ? login.session.preview : "";
 await c.settings.set("features", { ...DEFAULTS.features, lend: "off" });
 ok("OFF: /v1/lend/* 404", (await call("GET", "/v1/lend/traders", undefined, {})).status === 404);
@@ -80,6 +80,8 @@ await db.query("UPDATE users SET beta_tier = 'holder' WHERE privy_did = 'dev:mai
 const AMOUNT = 12_000_000n;
 const rent = await conn.getMinimumBalanceForRentExemption(MANDATE.LEN);
 if (!process.env.SMOKE_WORDS) await sendAndConfirmTransaction(conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: testKey.publicKey, toPubkey: vault, lamports: Number(AMOUNT) * 2 + rent * 2 + 2_000_000 })), [testKey], { commitment: "confirmed" });
+// the API reads the vault through a load-balanced RPC: wait until it sees the deposit
+for (let i = 0; i < 30 && (await conn.getBalance(vault, "confirmed")) < Number(AMOUNT) * 2; i++) await sleep(1000);
 
 async function action(label: string, act: any, route = "/v1/actions/prepare", expect = "ok") {
   const prep = await call("POST", route, { vault: vault.toBase58(), action: act, mode: "stateless" });
