@@ -308,22 +308,24 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
 
   // ---------------- Enshrinc Launch (hidden update) ----------------
   const launchOn = (req: FastifyRequest) => requireFeature(c, req, "launch");
-  const LaunchRules = obj({ sellBpsPerDay: int(), noWithdraw: bool() });
   app.post("/v1/launch/metadata", {
+    onRequest: launchOn,
     bodyLimit: 1_600_000,
     schema: {
       tags: ["launch"], security: sec, summary: "Upload coin metadata (name, ticker, image, links)", description: "Hosted by this API; returns the `uri` for the launch.",
       body: strict({ name: str(), symbol: str(), description: str(), website: str(), twitter: str(), telegram: str(), image: str("data:image/...;base64,...") }, ["name", "symbol", "image"]),
       response: { 200: obj({ uri: str(), image: str() }), ...errors },
     },
-  }, async (req) => { await launchOn(req); return L.uploadMeta(c, await auth(req), req.body as any); });
+  }, async (req) => { return L.uploadMeta(c, await auth(req), req.body as any); });
 
-  app.get("/v1/launch/assets/:id", { schema: { hide: true } }, async (req, reply) => {
+  // short path: the uri is stored on chain inside the launch tx (size-bound)
+  app.get("/l/:id", { schema: { hide: true } }, async (req, reply) => {
     const a = await L.asset(c, (req.params as any).id);
     return reply.header("cache-control", "public, max-age=31536000, immutable").header("access-control-allow-origin", "*").type(a.mime).send(a.body);
   });
 
   app.post("/v1/launch/quote", {
+    onRequest: launchOn,
     schema: {
       tags: ["launch"], security: sec, summary: "Build the launch transaction (create on pump.fun with the vault as creator + first buy)",
       description: "Sign `tx.message` with the session key AND the new mint keypair, then POST /v1/tx/{id}/submit.",
@@ -331,37 +333,40 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
         ["vault", "sessionKey", "mint", "name", "symbol", "uri", "buyLamports", "sellBps", "noWithdraw", "slippageBps"]),
       response: { 200: obj({ tx: TxToSign, quote: obj({ createBudgetLamports: str(), buyLamports: str(), outAmount: str(), minOut: str(), feeBps: int(), expiresInSec: int() }) }), ...errors },
     },
-  }, async (req) => { await launchOn(req); return L.quoteLaunch(c, await auth(req), req.body as any); });
+  }, async (req) => { return L.quoteLaunch(c, await auth(req), req.body as any); });
 
   app.post("/v1/launch/tighten", {
+    onRequest: launchOn,
     schema: {
       tags: ["launch"], security: sec, summary: "Tighten a launch's rules (Privy wallet signs; can never loosen)",
       body: strict({ vault: b58(), mint: b58(), sellBps: int(), noWithdraw: bool() }, ["vault", "mint", "sellBps", "noWithdraw"]), response: { 200: obj({ tx: TxToSign }), ...errors },
     },
-  }, async (req) => { await launchOn(req); return L.tighten(c, await auth(req), req.body as any); });
+  }, async (req) => { return L.tighten(c, await auth(req), req.body as any); });
 
   app.post("/v1/launch/claim", {
+    onRequest: launchOn,
     schema: {
       tags: ["launch"], security: sec, summary: "Collect creator fees into the vault (buyback share goes to the $ENSHRINC buyback)",
       body: strict({ vault: b58() }, ["vault"]), response: { 200: obj({ signature: str(), lamports: str() }), ...errors },
     },
-  }, async (req) => { await launchOn(req); return L.claim(c, await auth(req), req.body as any); });
+  }, async (req) => { return L.claim(c, await auth(req), req.body as any); });
 
   app.get("/v1/vaults/:address/launches", {
+    onRequest: launchOn,
     schema: {
       tags: ["launch"], security: sec, summary: "Coins launched from this vault and claimable creator fees", params: vaultParam,
       response: { 200: obj({ claimableLamports: str(), items: arr(obj({ mint: str(), name: nul(str()), symbol: nul(str()), image: nul(str()), createdAt: str(), rules: nul(obj({ sellBps: int(), noWithdraw: bool() })) })) }), ...errors },
     },
-  }, async (req) => { await launchOn(req); const u = await auth(req); return L.myLaunches(c, u, (req.params as any).address); });
+  }, async (req) => { const u = await auth(req); return L.myLaunches(c, u, (req.params as any).address); });
 
   app.get("/v1/launch/:mint", {
+    onRequest: launchOn,
     schema: {
       tags: ["launch", "public"], summary: "Public coin page data: dev wallet rules, what the dev sold, transactions",
       params: strict({ mint: b58() }, ["mint"]),
       response: { 200: obj({}, [], { additionalProperties: true }), ...errors },
     },
-  }, async (req) => { await launchOn(req); return L.publicLaunch(c, (req.params as any).mint); });
-  void LaunchRules;
+  }, async (req) => { return L.publicLaunch(c, (req.params as any).mint); });
 
   // Link previews for X: nginx sends app.enshrinc.com/c/<mint> here; the SPA's index.html with the coin's OG tags.
   app.get("/c/:mint", { schema: { hide: true } }, async (req, reply) => {

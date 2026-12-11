@@ -148,7 +148,7 @@ await pool();
 // these): the accounts above plus all 8 buyback fee recipients of each venue (the relayer
 // picks one at random), minus the wSOL mint that every validator already has.
 const clone = new Set<string>();
-for (const f of ["curve", "pool"]) {
+for (const f of ["curve", "pool", "launch"]) {
   for (const l of readFileSync(join(out, `${f}.txt`), "utf8").split("\n")) if (l.startsWith("acc ")) clone.add(l.split(" ")[1]);
 }
 const gl = (await c.getAccountInfo(PublicKey.findProgramAddressSync([Buffer.from("global")], PUMP)[0]))!.data;
@@ -160,5 +160,6 @@ for (let i = 0; i < 8; i++) {
   clone.add(PublicKey.findProgramAddressSync([w.toBuffer(), TOKEN.toBuffer(), new PublicKey(WSOL).toBuffer()], ATA)[0].toBase58());
 }
 clone.delete(WSOL);
+clone.delete("MAyhSmzXzV1pTf7LsNkrNwkWKTo4ougAJ1PPg47MD4e"); // cloned as a program by scripts/pump-fork.sh
 writeFileSync(join(out, "clone.txt"), [...clone].join("\n") + "\n");
 writeFileSync(join(out, "slot.txt"), `${await c.getSlot()}\n`);

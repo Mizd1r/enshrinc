@@ -68,19 +68,19 @@ export async function uploadMeta(c: Ctx, u: User, b: MetaBody) {
   if (!m) throw bad("Image: png, jpeg, webp or gif");
   const img = Buffer.from(m[2], "base64");
   if (img.length < 64 || img.length > 1_000_000) throw bad("Image: up to 1 MB");
-  const imgId = createHash("sha256").update(img).digest("hex").slice(0, 32) + "." + IMAGE_TYPES[m[1]];
+  const imgId = createHash("sha256").update(img).digest("hex").slice(0, 20) + "." + IMAGE_TYPES[m[1]];
   await c.db.query("INSERT INTO launch_assets(id, mime, body, user_id) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING", [imgId, m[1], img, u.id]);
-  const image = `${c.env.publicApiUrl}/v1/launch/assets/${imgId}`;
+  const image = `${c.env.publicApiUrl}/l/${imgId}`;
   const json: Record<string, unknown> = { name: b.name.trim(), symbol: b.symbol, description: b.description?.trim() ?? "", image, showName: true, createdOn: c.env.appUrl };
   for (const k of ["website", "twitter", "telegram"] as const) if (b[k]) json[k] = b[k];
   const body = Buffer.from(JSON.stringify(json));
-  const id = createHash("sha256").update(body).digest("hex").slice(0, 32) + ".json";
+  const id = createHash("sha256").update(body).digest("hex").slice(0, 20) + ".json";
   await c.db.query("INSERT INTO launch_assets(id, mime, body, user_id) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING", [id, "application/json", body, u.id]);
-  return { uri: `${c.env.publicApiUrl}/v1/launch/assets/${id}`, image };
+  return { uri: `${c.env.publicApiUrl}/l/${id}`, image };
 }
 
 export async function asset(c: Ctx, id: string) {
-  if (!/^[0-9a-f]{32}\.(json|png|jpg|webp|gif)$/.test(id)) throw notFound();
+  if (!/^[0-9a-f]{20}\.(json|png|jpg|webp|gif)$/.test(id)) throw notFound();
   const { rows } = await c.db.query("SELECT mime, body FROM launch_assets WHERE id = $1", [id]);
   if (!rows[0]) throw notFound();
   return { mime: rows[0].mime as string, body: rows[0].body as Buffer };
@@ -137,7 +137,7 @@ export async function quoteLaunch(c: Ctx, u: User, b: LaunchBody) {
   if (s.pause.trading) throw paused("Trading is paused. Withdrawals keep working.");
   await ownedVault(c, u, b.vault);
   checkCoinText(b.name, b.symbol);
-  if (typeof b.uri !== "string" || !b.uri.startsWith(`${c.env.publicApiUrl}/v1/launch/assets/`) || b.uri.length > 120) throw bad("Upload the coin metadata first");
+  if (typeof b.uri !== "string" || !b.uri.startsWith(`${c.env.publicApiUrl}/l/`) || b.uri.length > 120) throw bad("Upload the coin metadata first");
   if (!Number.isInteger(b.sellBps) || b.sellBps < 0 || b.sellBps > 10_000) throw bad("sellBps: 0..10000");
   if (!Number.isInteger(b.slippageBps) || b.slippageBps < 1 || b.slippageBps > 5000) throw bad("slippageBps: 1..5000");
   const P = c.chain.program;

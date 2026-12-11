@@ -26,6 +26,7 @@ pkill -f "[s]olana-test-validator --ledger /tmp/enshrinc-fork-ledger" 2>/dev/nul
 # warp past the coins' creation slot (pump's block-0 tax applies in the creation slot)
 solana-test-validator --ledger /tmp/enshrinc-fork-ledger --reset --quiet --rpc-port $PORT --faucet-port 9919 --gossip-port 8020 --dynamic-port-range 8021-8060 \
   --url "$RPC" --clone-upgradeable-program 6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P --clone-upgradeable-program pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA \
+  --clone-upgradeable-program MAyhSmzXzV1pTf7LsNkrNwkWKTo4ougAJ1PPg47MD4e --clone-upgradeable-program pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ \
   "${CLONES[@]}" --warp-slot "$(( $(cat $FIX/slot.txt) + 1000 ))" >/tmp/validator-fork.log 2>&1 &
 VPID=$!
 trap 'kill $VPID 2>/dev/null; pg_ctl -D "$PGDIR" stop >/dev/null 2>&1' EXIT
@@ -33,5 +34,11 @@ for i in $(seq 1 90); do solana cluster-version --url http://127.0.0.1:$PORT >/d
 solana airdrop 20 -k "$KEYS/deployer.json" --url http://127.0.0.1:$PORT >/dev/null
 solana program deploy programs/enshrinc/target/deploy/enshrinc.so --program-id "$KEYS/program.json" -k "$KEYS/deployer.json" --url http://127.0.0.1:$PORT | tail -1
 
+if [ "${1:-}" != "--launch-only" ]; then
 DATABASE_URL="postgres://postgres@localhost:$PGPORT/enshrinc_fork?host=/tmp" \
   node apps/api/test/pump-fork.ts http://127.0.0.1:$PORT "$KEYS/deployer.json" "$(solana-keygen pubkey "$KEYS/program.json")" "$FIX"
+fi
+# Enshrinc Launch through the API on the same fork (create_v2 with the vault as creator, first buy, limits, fees, buyback)
+createdb -h /tmp -p $PGPORT -U postgres enshrinc_launch
+DATABASE_URL="postgres://postgres@localhost:$PGPORT/enshrinc_launch?host=/tmp" \
+  node apps/api/test/launch-fork.ts http://127.0.0.1:$PORT "$KEYS/deployer.json" "$(solana-keygen pubkey "$KEYS/program.json")" "$FIX"
