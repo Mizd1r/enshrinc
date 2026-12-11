@@ -22,8 +22,9 @@ import type { Market, TokenInfo } from "../src/market.ts";
 import type { RouteBuilder } from "../src/router.ts";
 import { loadShrincs } from "../../../packages/shrincs-js/shrincs.ts";
 import {
-  Enshrinc, CFG_FIELD, DOMAIN, SHAPE_BALANCED, DEFAULT_DEPTH, TOKEN_PROGRAM, WSOL_MINT, JUPITER_V6, ROUTE, ata, actionMessage, actionFromJson, cat, u64,
+  Enshrinc, CFG_FIELD, DOMAIN, SHAPE_BALANCED, DEFAULT_DEPTH, TOKEN_PROGRAM, WSOL_MINT, JUPITER_V6, ROUTE, ata, actionMessage, actionFromJson, cat, u64, decodeVault,
 } from "../../../packages/enshrinc-sdk/src/index.ts";
+import { buildSelfPaid, sendInOrder } from "../../web/src/lib/selfpay.ts";
 
 const [rpc, deployerPath, pid] = process.argv.slice(2);
 const conn = new Connection(rpc, "confirmed");
@@ -362,6 +363,48 @@ const tight = structuredClone(DEFAULTS.relayer); tight.dailyBudgetLamports = 1;
 await c.settings.set("relayer", tight);
 const over = await call("POST", "/v1/vaults", { pubkey: Buffer.from(shr.keygen(shr.seedFromMnemonic(shr.mnemonicNew()), SHAPE_BALANCED, DEFAULT_DEPTH).pk).toString("hex") });
 ok("daily budget exhausted -> refused", over.status === 429 && over.body.scope === "relayer_budget", over.body.message);
+
+// ---- withdrawals never wait for the relayer's budget or the per-user tx cap ----
+const capped = structuredClone(tight); capped.perUserDailyTx = 0;
+await c.settings.set("relayer", capped);
+const destBefore = await conn.getBalance(dest);
+await action("budget used up + tx cap 0: stateful withdrawal goes through", { kind: "withdraw_sol", to: dest.toBase58(), amount: "2000" });
+await action("budget used up + tx cap 0: stateless withdrawal goes through", { kind: "withdraw_sol", to: dest.toBase58(), amount: "3000" }, "stateless");
+ok("budget used up: recipient got both", (await conn.getBalance(dest)) === destBefore + 5000);
+await action("budget used up: SPL withdrawal to an existing token account goes through", { kind: "withdraw_spl", mint: mint.publicKey.toBase58(), to: recipient.toBase58(), amount: "1000" });
+const fresh = Keypair.generate().publicKey;
+await action("budget used up: a NEW token account (unrecovered rent) -> relayer_unavailable, self-pay offered", { kind: "withdraw_spl", mint: mint.publicKey.toBase58(), to: fresh.toBase58(), amount: "1000" }, undefined, "relayer_unavailable");
+await action("tx cap still applies to session keys", { kind: "create_session", key: Keypair.generate().publicKey.toBase58(), rules }, undefined, "limit");
+const realBalance = c.chain.conn.getBalance.bind(c.chain.conn);
+c.chain.conn.getBalance = (async (pk: PublicKey, ...rest: any[]) => (pk.equals(relayer.publicKey) ? 0 : realBalance(pk, ...rest))) as any;
+await action("relayer out of SOL -> relayer_unavailable before anything is sent", { kind: "withdraw_sol", to: dest.toBase58(), amount: "1000" }, "stateless", "relayer_unavailable");
+c.chain.conn.getBalance = realBalance;
+
+// ---- fallback: the Privy wallet (guardian) pays the fee itself, straight to the RPC (apps/web/src/lib/selfpay.ts) ----
+await dsend([SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: guardian.publicKey, lamports: LAMPORTS_PER_SOL / 10 })]);
+async function selfPaid(label: string, act: any, stateless = false, interruptAfterOpen = false) {
+  const st = decodeVault((await conn.getAccountInfo(vault, "confirmed"))!.data);
+  const a = actionFromJson(act);
+  const msg = actionMessage(P, vault, st.nonce, a);
+  const leaf = stateless ? null : st.nextLeaf;
+  const sig = shr.sign(msg, DOMAIN, sk, leaf, undefined, cache);
+  const plan = await buildSelfPaid(conn, P, { payer: guardian.publicKey, vault, action: a, message: msg, sig, leaf });
+  const signed = plan.txs.map((t) => { t.sign([guardian]); return t.serialize(); });
+  const [g0, r0] = [await conn.getBalance(guardian.publicKey), await conn.getBalance(relayer.publicKey)];
+  const leftover = (await conn.getAccountInfo(P.sigbufPda(vault, guardian.publicKey)))?.lamports ?? 0; // returned by the close
+  try { await sendInOrder(conn, interruptAfterOpen ? signed.slice(0, 1) : signed); } catch (e: any) { ok(label, false, e.message); return; }
+  const [g1, r1] = [await conn.getBalance(guardian.publicKey), await conn.getBalance(relayer.publicKey)];
+  if (interruptAfterOpen) { ok(label, (await conn.getAccountInfo(P.sigbufPda(vault, guardian.publicKey))) !== null && r1 === r0); return; }
+  ok(label, r1 === r0 && g0 - g1 === plan.costLamports - leftover && !(await conn.getAccountInfo(P.sigbufPda(vault, guardian.publicKey))), `${plan.txs.length} txs, Privy wallet paid ${g0 - g1} lamports (plan ${plan.costLamports}), relayer ${r1 - r0}`);
+}
+const d2 = await conn.getBalance(dest);
+await selfPaid("self-paid stateful withdrawal: relayer untouched, Privy wallet pays only fees", { kind: "withdraw_sol", to: dest.toBase58(), amount: "7000" });
+await selfPaid("self-paid stateless withdrawal (many chunks)", { kind: "withdraw_sol", to: dest.toBase58(), amount: "11000" }, true);
+ok("self-paid: recipient got both", (await conn.getBalance(dest)) === d2 + 18000);
+await selfPaid("self-paid SPL withdrawal to a new token account (Privy wallet pays its rent)", { kind: "withdraw_spl", mint: mint.publicKey.toBase58(), to: fresh.toBase58(), amount: "1000", tokenProgram: TOKEN_PROGRAM.toBase58() });
+ok("self-paid SPL: tokens arrived", (await conn.getTokenAccountBalance(ata(fresh, mint.publicKey))).value.amount === "1000");
+await selfPaid("interrupted self-paid attempt leaves a buffer", { kind: "withdraw_sol", to: dest.toBase58(), amount: "1000" }, false, true);
+await selfPaid("retry closes the leftover buffer first and goes through", { kind: "withdraw_sol", to: dest.toBase58(), amount: "1000" });
 
 await app.close();
 await db.end();

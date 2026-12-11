@@ -10,6 +10,10 @@ Every transfer out of your Enshrinc wallet needs a SHRINCS signature made in you
 
 Enshrinc pays the network fee.
 
+If Enshrinc's fee payer cannot pay at that moment, nothing is sent and the app offers **Pay fee from Privy wallet**:
+the same withdrawal, with the network fee (about 0.00001–0.00005 SOL) paid by your Privy wallet. That wallet needs a
+little SOL for it. This path goes straight to Solana, so it works even if Enshrinc's servers are down.
+
 ## What is signed
 
 The signature covers exactly this action: the recipient, the amount, the token and a one-time number (nonce). Nobody can

@@ -35,6 +35,15 @@ signature-slot reservations and can revoke session keys. It cannot withdraw. Tie
 3. `POST /v1/actions/execute { id, signature }`. The server verifies the signature off-chain first.
    - `status: "done"` (stateless): the response includes `signature`.
    - `status: "needs_guardian"` (stateful): sign `tx.message` with the Privy wallet, then `POST /v1/tx/{id}/submit`. The response includes the final `signature`.
+   - `503 relayer_unavailable` (`selfPay: true`): the relayer cannot pay right now. Nothing was sent. Run the same action
+     with the guardian (Privy wallet) as fee payer and signature-buffer authority, straight to an RPC: the program accepts
+     any signer there. The web app does this in `apps/web/src/lib/selfpay.ts`; the SHRINCS signature can be reused if
+     the vault nonce and slot did not move.
+
+Withdrawals (`withdraw_sol`, `withdraw_spl`) are not limited by the relayer's daily budget or the per-account daily
+transaction count; only the per-IP rate limit and the off-chain signature check apply. The exceptions answer
+`relayer_unavailable`: the relayer wallet is low on SOL, or a token withdrawal must create the recipient's token account
+(rent the relayer never gets back) and the daily budget is used up.
 
 **Session keys.** The browser generates the session keypair and keeps it; it holds 0 SOL. Create it with the owner action `create_session`
 (`rules`: `mode` any/allowlist, `routes` bitmask, `maxSlippageBps`, `perTradeLamports`, `dailyLamports`, `expiresAt`, `mints`).
@@ -76,11 +85,13 @@ beta mode and the tier is set by the admin.
 | 429 | `limit` | rate limit, per-account or per-key daily limit, relayer daily budget (`scope: relayer_budget`) |
 | 502 | `no_route` | no swap route |
 | 503 | `paused` | trading or new wallets paused by the admin (SHRINCS withdrawals are never paused) |
+| 503 | `relayer_unavailable` + `selfPay` | the relayer cannot pay for this owner action; send it from the Privy wallet instead (see owner actions) |
 
 ## Relayer limits (admin settings, no redeploy)
 
 Requests per IP per minute, relayer-paid transactions per account and per session key per day, new vaults per account per day,
 the relayer's daily budget (net lamports out, since refunded rent counts back), priority fee, and allowed routes.
+Withdrawals count toward the budget but are never refused by it or by the per-account count (see owner actions).
 
 ## Tests
 

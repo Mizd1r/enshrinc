@@ -1,6 +1,8 @@
 // Enshrinc SDK: instruction builders, PDAs, account decoders and the signed-message
 // format for programs/enshrinc. Mirrors programs/enshrinc/src/state.rs byte for byte.
 // Used by the backend (relayer, indexer) and the browser (dashboard, terminal).
+// explicit: the browser has no global Buffer (vite aliases "buffer" to the polyfill, Node uses its builtin)
+import { Buffer } from "buffer";
 import { PublicKey, SystemProgram, TransactionInstruction, type AccountMeta } from "@solana/web3.js";
 import { sha256 } from "@noble/hashes/sha2";
 

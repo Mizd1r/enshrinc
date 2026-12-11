@@ -25,6 +25,10 @@ function Bridge({ children }: { children: ReactNode }) {
           const r = await signTransaction({ transaction: bytes, wallet: w });
           return r.signedTransaction;
         },
+        async signAllTransactions(txs: Uint8Array[]) {
+          const r = await signTransaction(...txs.map((transaction) => ({ transaction, wallet: w })));
+          return r.map((x) => x.signedTransaction);
+        },
       })),
     };
   }, [ready, authenticated, login, logout, wallets, walletsReady, signTransaction, user]);

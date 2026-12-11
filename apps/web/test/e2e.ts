@@ -8,10 +8,12 @@ import { homedir } from "node:os";
 import { chromium, type Page, type BrowserContext, type Request } from "playwright-core";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, LAMPORTS_PER_SOL, sendAndConfirmTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
+import { VAULT } from "../../../packages/enshrinc-sdk/src/index.ts";
 
 const BASE = process.argv[2] ?? "http://127.0.0.1:5174";
 const T = JSON.parse(readFileSync("/tmp/enshrinc-web-localnet.json", "utf8"));
 const conn = new Connection(T.rpc, "confirmed");
+const GUARDIAN_AT = VAULT.GUARDIAN;
 const deployer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(T.deployer, "utf8"))));
 const SHOTS = "/tmp/enshrinc-shots";
 mkdirSync(SHOTS, { recursive: true });
@@ -290,6 +292,31 @@ for (const vp of VIEWPORTS) {
     await p2.getByRole("button", { name: "Sign with SHRINCS" }).click();
     await p2.getByText("Sent.").waitFor({ timeout: 60_000 });
     return (await conn.getBalance(dest)) === 160_000_000;
+  });
+  await step("relayer unavailable: withdraw paid from the Privy wallet instead", async () => {
+    // the API refuses to relay (budget used up / relayer out of SOL); the Privy wallet pays the fee itself
+    const acc = (await conn.getAccountInfo(new PublicKey(vault), "confirmed"))!;
+    const guardian = new PublicKey(acc.data.slice(GUARDIAN_AT, GUARDIAN_AT + 32));
+    await sendAndConfirmTransaction(conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: guardian, lamports: LAMPORTS_PER_SOL / 100 })), [deployer]);
+    const relayerBefore = await conn.getBalance(new PublicKey(T.relayer));
+    const stage = async (n: string) => { await p2.screenshot({ path: `${SHOTS}/${vp.name}-selfpay-${n}.png` }).catch(() => {}); };
+    const close = p2.getByRole("button", { name: "Close", exact: true }).last();
+    if (await close.isVisible()) await close.click();
+    await p2.route("**/v1/actions/execute", (r) => r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "relayer_unavailable", message: "The relayer is out of SOL right now. Your funds are safe: you can withdraw paying the network fee from your Privy wallet.", selfPay: true }) }));
+    await stage("start");
+    await p2.getByRole("button", { name: "Send / Withdraw" }).click();
+    await p2.getByLabel("Recipient address").fill(dest.toBase58());
+    await p2.getByLabel("Amount").fill("0.01");
+    await p2.getByRole("button", { name: "Review & sign" }).click();
+    await stage("review");
+    await p2.getByRole("button", { name: "Sign with SHRINCS" }).click();
+    await p2.getByTestId("selfpay-note").waitFor({ timeout: 60_000 });
+    await stage("offer");
+    await p2.getByRole("button", { name: "Pay fee from Privy wallet" }).click();
+    await p2.getByText("Sent.").or(p2.locator("[role=dialog] .notice.error")).first().waitFor({ timeout: 60_000 });
+    if (await p2.locator("[role=dialog] .notice.error").isVisible()) { await stage("error"); console.log(`  selfpay error: ${await p2.locator("[role=dialog] .notice.error").innerText()}`); return false; }
+    await p2.unroute("**/v1/actions/execute");
+    return (await conn.getBalance(dest)) === 170_000_000 && (await conn.getBalance(new PublicKey(T.relayer))) === relayerBefore;
   });
 
   // ---- the secret never leaves the browser ----

@@ -41,6 +41,21 @@ async function countTx(c: Ctx, u: User) {
   if (n > s.relayer.perUserDailyTx) throw limited("Daily transaction limit reached for this account");
 }
 
+/**
+ * Withdrawals are never held back by the relayer's daily budget or the per-user tx cap: the
+ * program promises the owner can always leave. Fees and signature-buffer rent (returned when the
+ * action runs) are still counted, just not capped. Two things stay capped: the rent of a NEW
+ * recipient token account (never returned to the relayer, so it is a real cost an attacker could
+ * farm), and an empty relayer wallet. In both cases the API answers `relayer_unavailable` and the
+ * app lets the Privy wallet pay the fees itself (apps/web/src/lib/selfpay.ts).
+ */
+export const isWithdraw = (kind: string) => kind === "withdraw_sol" || kind === "withdraw_spl";
+const NO_CAP = Number.MAX_SAFE_INTEGER;
+/** Keep this much on the relayer after a withdrawal: a flow is 2-9 txs, never leave one half done. */
+const RELAYER_FLOOR = 5_000_000;
+const unavailable = (msg: string, details: Record<string, unknown> = {}) =>
+  new ApiError(503, "relayer_unavailable", `${msg} Your funds are safe: you can withdraw paying the network fee from your Privy wallet.`, { selfPay: true, ...details });
+
 export async function prepare(c: Ctx, u: User, body: { vault: string; action: any; mode?: "stateful" | "stateless"; minLeaf?: string }) {
   await ownedVault(c, u, body.vault);
   let a: OwnerAction;
@@ -89,7 +104,8 @@ export async function execute(c: Ctx, u: User, body: { id: string; signature: st
   if (!kind) throw new ApiError(422, "bad_signature", "SHRINCS signature does not verify for this action");
   if (kind !== p.mode) throw bad(`Expected a ${p.mode} signature`);
   if (p.mode === "stateful" && state.nextLeaf > BigInt(p.leaf!)) throw new ApiError(409, "stale", "Signature slot moved; prepare again");
-  await countTx(c, u);
+  const withdraw = isWithdraw(a.kind);
+  if (!withdraw) await countTx(c, u);
 
   const P = c.chain.program;
   const relayer = c.chain.relayer.publicKey;
@@ -103,6 +119,13 @@ export async function execute(c: Ctx, u: User, body: { id: string; signature: st
   const open = P.openSigBuffer(relayer, vault, sha(msg), sig.length, p.leaf === null ? null : BigInt(p.leaf), state.guardian);
   const job: ActionJob = { actionId: p.id, vault: p.vault, sig: sig.toString("base64"), action: p.action, mode: p.mode };
   const sigbufRent = await c.chain.conn.getMinimumBalanceForRentExemption(112 + sig.length);
+  if (withdraw) {
+    // a new recipient token account is the one unrecovered cost: it stays under the daily budget
+    if (ataRent && (await c.relay.spentToday()) + ataRent > s.relayer.dailyBudgetLamports)
+      throw unavailable("The relayer's daily budget cannot cover a new token account for this recipient.", { scope: "relayer_budget" });
+    const bal = await c.chain.conn.getBalance(relayer).catch(() => null);
+    if (bal !== null && bal < RELAYER_FLOOR + sigbufRent + ataRent) throw unavailable("The relayer is out of SOL right now.", { scope: "relayer_balance" });
+  }
 
   if (p.mode === "stateful") {
     // guardian co-signs the leaf reservation; relayer pays
@@ -114,7 +137,7 @@ export async function execute(c: Ctx, u: User, body: { id: string; signature: st
     });
     return { status: "needs_guardian" as const, tx: { id: ptx.id, message: ptx.message, signers: ptx.signers } };
   }
-  await c.relay.sendOwn([...pre, open], { cu: 60_000, priority: s.relayer.priorityMicroLamports, kind: "action_open", vault: p.vault, userId: u.id, budget: s.relayer.dailyBudgetLamports, extraLamports: sigbufRent + ataRent });
+  await c.relay.sendOwn([...pre, open], { cu: 60_000, priority: s.relayer.priorityMicroLamports, kind: "action_open", vault: p.vault, userId: u.id, budget: withdraw ? NO_CAP : s.relayer.dailyBudgetLamports, extraLamports: sigbufRent + ataRent });
   return { status: "done" as const, ...(await finish(c, u, job)) };
 }
 
@@ -127,7 +150,7 @@ export async function finish(c: Ctx, u: User, job: ActionJob) {
   const vault = new PublicKey(job.vault);
   const a = actionFromJson(job.action);
   const s = await c.settings.get();
-  const o = { priority: s.relayer.priorityMicroLamports, vault: job.vault, userId: u.id, budget: s.relayer.dailyBudgetLamports };
+  const o = { priority: s.relayer.priorityMicroLamports, vault: job.vault, userId: u.id, budget: isWithdraw(a.kind) ? NO_CAP : s.relayer.dailyBudgetLamports };
   const writes = P.writeSigBuffer(relayer, vault, Uint8Array.from(Buffer.from(job.sig, "base64")));
   // The buffer was opened by the previous tx. A load-balanced RPC may simulate the next step on a
   // node that has not seen it yet (BAD_ACCOUNT in preflight): wait until it is visible, and retry a
@@ -169,7 +192,8 @@ export async function submitParked(c: Ctx, u: User, id: string, input: { signedT
     const { checkSwapSubmit } = await import("./swap.ts");
     await checkSwapSubmit(c, u, p);
   }
-  await c.relay.reserve(p.estimateLamports, s.relayer.dailyBudgetLamports);
+  const free = p.kind === "action_open" && isWithdraw((p.meta.job as ActionJob).action.kind);
+  await c.relay.reserve(p.estimateLamports, free ? NO_CAP : s.relayer.dailyBudgetLamports);
   const sig = await c.relay.send(tx, { kind: p.kind, vault: p.vault, userId: u.id, reserved: p.estimateLamports });
   if (p.vault) c.poke(p.vault);
   if (p.kind === "action_open") return { openSignature: sig, ...(await finish(c, u, p.meta.job as ActionJob)) };

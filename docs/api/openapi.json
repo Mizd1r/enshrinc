@@ -4765,7 +4765,7 @@
         "tags": [
           "actions"
         ],
-        "description": "Verified off-chain, then relayed. Stateful signatures reserve (burn) a leaf on chain, which needs the guardian: the response is `needs_guardian` with `tx` to sign with the Privy wallet and submit via /v1/tx/{id}/submit. Stateless: `done`.",
+        "description": "Verified off-chain, then relayed. Stateful signatures reserve (burn) a leaf on chain, which needs the guardian: the response is `needs_guardian` with `tx` to sign with the Privy wallet and submit via /v1/tx/{id}/submit. Stateless: `done`. Withdrawals ignore the relayer's daily budget and the per-account tx count; `503 relayer_unavailable` (`selfPay: true`) means the relayer cannot pay: send the same action from the guardian wallet as fee payer.",
         "requestBody": {
           "required": true,
           "content": {

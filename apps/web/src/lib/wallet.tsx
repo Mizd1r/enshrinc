@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, errorText, type Balances, type Config, type Me, type VaultRef, type ActionJson } from "./api.ts";
 import { store, type KeyRecord } from "./store.ts";
 import { signer } from "./signer.ts";
-import { runOwnerAction, STEP_TEXT, type GuardianWallet, type Step } from "./actions.ts";
+import { runOwnerAction, runOwnerActionSelfPaid, RelayerUnavailable, STEP_TEXT, type GuardianWallet, type Step } from "./actions.ts";
 import { useAccount } from "./account.tsx";
 import { explorer } from "./format.ts";
 import { Button, Field, Modal, Notice } from "../ui/kit.tsx";
@@ -106,7 +106,7 @@ function PasswordUnlock({ keyRec, onUnlocked }: { keyRec: KeyRecord; onUnlocked(
   );
 }
 
-const ORDER: Step[] = ["prepare", "sign", "guardian", "send", "done"];
+const ORDER: Step[] = ["prepare", "sign", "guardian", "pay", "send", "done"];
 function SignSheet({ req, cfg, vault, guardian, unlocked, keyRec, onClose }: {
   req: SignRequest; cfg: Config; vault: string; guardian: GuardianWallet | null; unlocked: boolean; keyRec: KeyRecord | null; onClose(sig: string | null): void;
 }) {
@@ -114,15 +114,25 @@ function SignSheet({ req, cfg, vault, guardian, unlocked, keyRec, onClose }: {
   const [seen, setSeen] = useState<Step[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [sig, setSig] = useState<string | null>(null);
+  // the relayer could not pay: offer the same action paid by the Privy wallet
+  const [selfPay, setSelfPay] = useState<RelayerUnavailable | null>(null);
+  const [errKind, setErrKind] = useState<"warn" | "error">("error");
   const running = useRef(false);
-  const go = async () => {
+  const go = async (self = false) => {
     if (running.current) return;
     if (!guardian) { setErr("Your Privy wallet is not connected yet. Wait a moment or log in again."); return; }
     running.current = true; setErr(null); setSeen([]);
+    const onStep = (x: Step) => { setStep(x); setSeen((p) => (p.includes(x) ? p : [...p, x])); };
     try {
-      const s = await runOwnerAction({ cfg, vault, action: req.action, guardian, onStep: (x) => { setStep(x); setSeen((p) => (p.includes(x) ? p : [...p, x])); } });
-      setSig(s);
-    } catch (x) { setErr(errorText(x)); setStep(null); } finally { running.current = false; }
+      const s = self
+        ? await runOwnerActionSelfPaid({ cfg, vault, action: req.action, guardian, prior: selfPay?.prior, onStep })
+        : await runOwnerAction({ cfg, vault, action: req.action, guardian, onStep });
+      setSig(s); setSelfPay(null);
+    } catch (x) {
+      const down = x instanceof RelayerUnavailable;
+      if (down) setSelfPay(x);
+      setErrKind(down ? "warn" : "error"); setErr(errorText(x)); setStep(null);
+    } finally { running.current = false; }
   };
   const busy = step !== null && !sig && !err;
   return (
@@ -136,21 +146,34 @@ function SignSheet({ req, cfg, vault, guardian, unlocked, keyRec, onClose }: {
         <>
           {(busy || sig) && (
             <ol className="steps">
-              {ORDER.filter((s) => s !== "done" && (s !== "guardian" || seen.includes("guardian"))).map((s) => (
+              {ORDER.filter((s) => s !== "done" && (s !== "guardian" || seen.includes("guardian")) && (s !== "pay" || seen.includes("pay"))).map((s) => (
                 <li key={s} className={sig || (seen.includes(s) && s !== step) ? "ok" : s === step ? "now" : ""}>{STEP_TEXT[s]}</li>
               ))}
             </ol>
           )}
-          {err && <Notice kind="error">{err}</Notice>}
+          {err && <Notice kind={errKind}>{err}</Notice>}
+          {selfPay && !sig && !busy && (
+            <p className="muted small" data-testid="selfpay-note">
+              You can do it now with your Privy wallet <span className="mono">{guardian ? `${guardian.address.slice(0, 4)}…${guardian.address.slice(-4)}` : ""}</span> paying the network fee:
+              about 0.00001–0.00005 SOL{req.action.kind === "withdraw_spl" ? ", plus ~0.002 SOL if the recipient has no account for this token yet" : ""}. A small deposit is also held for a few seconds and comes back when the action runs.
+            </p>
+          )}
           {sig ? (
             <>
               <Notice kind="ok">{req.done ?? "Done."} <a href={explorer(cfg.network, "tx", sig)} target="_blank" rel="noopener noreferrer">View transaction</a></Notice>
               <div className="row end"><Button onClick={() => onClose(sig)}>Close</Button></div>
             </>
           ) : (
-            <div className="row end">
+            <div className="row end wrap">
               <Button kind="ghost" onClick={() => onClose(null)} disabled={busy}>Cancel</Button>
-              <Button onClick={() => void go()} busy={busy}>{busy ? "Working…" : err ? "Try again" : "Sign with SHRINCS"}</Button>
+              {selfPay && !busy ? (
+                <>
+                  <Button kind="ghost" onClick={() => void go()}>Retry</Button>
+                  <Button onClick={() => void go(true)}>Pay fee from Privy wallet</Button>
+                </>
+              ) : (
+                <Button onClick={() => void go()} busy={busy}>{busy ? "Working…" : err ? "Try again" : "Sign with SHRINCS"}</Button>
+              )}
             </div>
           )}
         </>
