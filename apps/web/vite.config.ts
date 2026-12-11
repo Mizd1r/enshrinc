@@ -11,6 +11,8 @@ export default defineConfig({
     target: "es2022",
     sourcemap: false,
     chunkSizeWarningLimit: 2000,
+    // no modulepreload links: the prerendered login paints from HTML + CSS alone, JS follows
+    modulePreload: false,
   },
   worker: { format: "es" },
   server: { port: 5174 },

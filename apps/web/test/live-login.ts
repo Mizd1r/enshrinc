@@ -45,7 +45,10 @@ for (const vp of [{ name: "desktop", viewport: { width: 1280, height: 860 } }, {
   let me: any = null;
   page.on("response", async (r) => { if (/\/v1\/(me|account)/.test(r.url()) && r.status() === 200) me = await r.json().catch(() => null); });
   await page.goto(URL_, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Log in" }).click({ timeout: 30_000 });
+  // /login (the landing page's "Open app") opens the Privy window by itself; elsewhere press Log in
+  const direct = /\/login\/?$|[?&]login/.test(URL_);
+  if (!direct) await page.getByRole("button", { name: "Log in" }).click({ timeout: 30_000 });
+  else await page.getByText(/Continue with a wallet/i).first().waitFor({ timeout: 30_000 }).then(() => ok(`${vp.name}: /login opens Privy without a click`, true), () => ok(`${vp.name}: /login opens Privy without a click`, false));
   await page.waitForTimeout(2500);
   const modalText = (await page.locator("body").innerText()).replace(/\s+/g, " ");
   await page.screenshot({ path: `/tmp/enshrinc-shots/live-login-${vp.name}-modal.png` });
@@ -63,12 +66,18 @@ for (const vp of [{ name: "desktop", viewport: { width: 1280, height: 860 } }, {
   const after = (await page.locator("body").innerText()).replace(/\s+/g, " ");
   await page.screenshot({ path: `/tmp/enshrinc-shots/live-login-${vp.name}.png` });
   const loggedIn = !(await page.getByRole("button", { name: "Log in" }).count()) && /quantum|wallet|log out|create/i.test(after);
+  // a new user lands on wallet creation (24 words), with /login gone from the address bar
+  ok(`${vp.name}: new user goes to onboarding`, /Create your quantum-safe wallet/.test(after) && !page.url().includes("/login"), page.url());
   ok(`${vp.name}: real Privy login with ${address.slice(0, 4)}…`, loggedIn, after.slice(0, 200));
   const token = await page.evaluate(() => localStorage.getItem("privy:token"));
   if (token) {
     const r = await fetch("https://api.enshrinc.com/v1/me", { headers: { authorization: `Bearer ${JSON.parse(token)}` } });
     ok(`${vp.name}: API accepts the Privy token`, r.status === 200, `${r.status} ${(await r.text()).slice(0, 200)}`);
   } else ok(`${vp.name}: Privy access token stored`, false);
+  // already logged in: /login goes straight on, no Privy window
+  await page.goto(URL_.replace(/\/login\/?$/, "") + "/login");
+  await page.getByText(/Create your quantum-safe wallet|Total balance/).first().waitFor({ timeout: 30_000 }).catch(() => {});
+  ok(`${vp.name}: logged in + /login → straight to the app`, !page.url().includes("/login") && !(await page.getByText(/Continue with a wallet/i).count()), page.url());
   ok(`${vp.name}: no page errors`, errs.length === 0, errs.join(" | ").slice(0, 300));
   await ctx.close();
 }

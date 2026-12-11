@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/copy-wasm.mjs && vite",
-    "build": "node scripts/copy-wasm.mjs && tsc --noEmit && vite build",
+    "build": "node scripts/copy-wasm.mjs && tsc --noEmit && vite build && vite build --ssr src/entry-login.tsx --outDir dist-ssr && node scripts/prerender-login.mjs",
     "preview": "vite preview",
     "test": "vitest run"
   },

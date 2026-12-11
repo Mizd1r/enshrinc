@@ -16,7 +16,7 @@ export function Login({ onLogin }: { onLogin: (() => void) | null }) {
         <p className="mt-4 max-w-md text-headline-regular text-white/80">Withdrawals need a SHRINCS signature made in your browser. Session keys trade, but can never withdraw.</p>
       </>
     }>
-      <div className="screen-in">
+      <div>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-100 px-3 py-1 text-caption-1-semibold text-accent-700"><RiShieldCheckLine className="size-4" />Quantum-safe wallet</span>
         <h1 className="font-display mt-5 text-[44px] font-semibold leading-[1.05] tracking-[-0.02em] text-text-primary">Log in</h1>
         <p className="mt-3 text-[19px] text-text-secondary">The first SHRINCS platform on Solana.</p>

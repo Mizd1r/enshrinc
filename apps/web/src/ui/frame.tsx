@@ -22,7 +22,7 @@ export function AuthFrame({ children, side, top }: { children: ReactNode; side?:
       <div className="flex flex-col rounded-[36px] bg-app-panel px-6 py-6 sm:px-12">
         <div className="flex items-center justify-between gap-3"><Logo />{top}</div>
         <main className="mx-auto flex w-full max-w-[460px] flex-1 flex-col justify-center py-10">{children}</main>
-        <p className="text-caption-1-regular text-text-tertiary">Enshrinc — the first SHRINCS platform on Solana · <a className="hover:text-text-primary" href={DOCS_URL} target="_blank" rel="noopener noreferrer">User guide</a></p>
+        <p className="text-caption-1-regular text-text-secondary">Enshrinc — the first SHRINCS platform on Solana · <a className="underline underline-offset-2 hover:text-text-primary" href={DOCS_URL} target="_blank" rel="noopener noreferrer">User guide</a></p>
       </div>
       <div className="relative hidden overflow-hidden rounded-[36px] lg:block" aria-hidden={!side}>
         <Fluted ribs={20} />

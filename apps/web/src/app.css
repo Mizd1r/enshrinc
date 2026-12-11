@@ -1,7 +1,8 @@
 @import "../styles/globals.css";
-@import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
+/* Geist (latin) from our own /fonts, preloaded in index.html so the first paint does not reflow */
+@font-face { font-family: "Geist Variable"; src: url("/fonts/geist-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Syne"; src: url("/fonts/syne-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-display: swap; }
 @font-face { font-family: "Syne"; src: url("/fonts/syne-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "Syne"; src: url("/fonts/syne-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-display: swap; }
@@ -99,3 +100,5 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* grid tracks never grow past the viewport because of a wide child (tables scroll inside) */
 .grid > * { min-width: 0; }
+/* prerendered login (index.html) stays hidden for returning users; see public/boot.js */
+.no-pre #pre { visibility: hidden; }
