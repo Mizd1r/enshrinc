@@ -1,7 +1,7 @@
 // API for browser tests: real program on a local validator, DEV_AUTH logins, mock swap router at
 // the Jupiter address and mock market data. Writes /tmp/enshrinc-web-localnet.json for the e2e.
 // node apps/web/test/localnet-server.ts <rpc> <deployer.json> <program-id>   (DATABASE_URL set)
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, LAMPORTS_PER_SOL, sendAndConfirmTransaction } from "@solana/web3.js";
 import { loadEnv } from "../../api/src/env.ts";
 import { connectDb } from "../../api/src/db.ts";
@@ -46,12 +46,14 @@ await dsend([
 ], [mint]);
 await dsend([...initAcc(poolTok, mint.publicKey, poolAuth[0]), ...initAcc(poolWsol, WSOL_MINT, poolAuth[0], 3 * LAMPORTS_PER_SOL), mintTo(poolTok.publicKey, 1n << 40n)], [poolTok, poolWsol]);
 
-// mock router: buy 100 lamports -> 1 unit; sell 1 unit -> 75 lamports
+// mock router: buy 100 lamports -> 1 unit; sell 1 unit -> 75 lamports (a test can move the sell price:
+// write lamports-per-unit to /tmp/enshrinc-web-sellrate)
+const sellRate = () => (existsSync("/tmp/enshrinc-web-sellrate") ? BigInt(readFileSync("/tmp/enshrinc-web-sellrate", "utf8").trim() || "75") : 75n);
 const op = (from: number, to: number, auth: number, amount: bigint, bump: number | null) => cat(Uint8Array.from([1, from, to, auth]), u64(amount), Uint8Array.from([bump === null ? 0 : 1, bump ?? 0]));
 const router: RouteBuilder = {
   async build(r) {
     const buy = r.side === "buy";
-    const out = buy ? r.amountIn / 100n : r.amountIn * 75n;
+    const out = buy ? r.amountIn / 100n : r.amountIn * sellRate();
     const routeKeys = [TOKEN_PROGRAM, r.vault, r.wsolPda, r.vaultToken, poolWsol.publicKey, poolTok.publicKey, poolAuth[0]].map((pubkey, i) => ({ pubkey, isSigner: false, isWritable: i !== 0 && i !== 6 }));
     const routeData = buy ? cat(op(2, 4, 1, r.amountIn, null), op(5, 3, 6, out, poolAuth[1])) : cat(op(3, 5, 1, r.amountIn, null), op(4, 2, 6, out, poolAuth[1]));
     return { route: ROUTE.JUPITER, routeKeys, routeData, luts: [], quoteOut: out, priceImpactPct: 0.1, labels: ["Mock AMM"], cu: 400_000 };
@@ -93,5 +95,6 @@ const app = await buildApp(c, { logger: false });
 await app.listen({ port: env.port, host: env.host });
 indexer.start();
 new Monitor(c).start(5000);
+(await import("../../api/src/lend.ts")).start(c, 10_000); // Lend your bag: snapshots + expiry, every 10 s here
 writeFileSync("/tmp/enshrinc-web-localnet.json", JSON.stringify({ rpc, mint: M, programId: pid, relayer: relayer.publicKey.toBase58(), treasury: treasury.publicKey.toBase58(), deployer: deployerPath, admin: `http://127.0.0.1:8787/${ADMIN_PATH}/`, adminPassword: ADMIN_PASSWORD }));
 console.log(`web localnet API on :8787, test mint ${M}`);

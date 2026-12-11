@@ -5,6 +5,7 @@
 #   WEB_PORT=5176 bash scripts/web-localnet.sh --e2e   # when :5174 is taken
 #   bash scripts/web-localnet.sh --e2e    # run the browser e2e (desktop + phone) and exit
 #   bash scripts/web-localnet.sh --admin-e2e   # admin panel browser e2e and exit
+#   bash scripts/web-localnet.sh --lend-e2e    # Lend your bag browser e2e (off / admin / on, desktop + phone) and exit
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH=$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:/usr/lib/postgresql/16/bin:$PATH
@@ -30,7 +31,7 @@ until solana cluster-version --url localhost >/dev/null 2>&1; do sleep 1; done
 solana airdrop 50 -k "$KEYS/deployer.json" --url localhost >/dev/null
 solana program deploy programs/enshrinc/target/deploy/enshrinc.so --program-id "$KEYS/program.json" -k "$KEYS/deployer.json" --url localhost | tail -1
 
-rm -f /tmp/enshrinc-web-localnet.json
+rm -f /tmp/enshrinc-web-localnet.json /tmp/enshrinc-web-sellrate
 npm run build -w @enshrinc/admin >/tmp/enshrinc-admin-build.log 2>&1
 DATABASE_URL="postgres://postgres@localhost:$PGPORT/enshrinc_web?host=/tmp" \
   node apps/web/test/localnet-server.ts http://127.0.0.1:8899 "$KEYS/deployer.json" "$(solana-keygen pubkey "$KEYS/program.json")" >/tmp/enshrinc-web-api.log 2>&1 &
@@ -45,6 +46,8 @@ echo "app: http://127.0.0.1:${WEB_PORT:-5174}  api: http://127.0.0.1:8787  admin
 
 if [ "${1:-}" = "--e2e" ]; then
   node apps/web/test/e2e.ts http://127.0.0.1:${WEB_PORT:-5174}
+elif [ "${1:-}" = "--lend-e2e" ]; then
+  node apps/web/test/lend-e2e.ts http://127.0.0.1:${WEB_PORT:-5174}
 elif [ "${1:-}" = "--admin-e2e" ]; then
   node apps/admin/test/e2e.ts http://127.0.0.1:${WEB_PORT:-5174}
 else
