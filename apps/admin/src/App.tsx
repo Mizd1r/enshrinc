@@ -87,7 +87,9 @@ function Shell({ preview, onOut }: { preview: string | null; onOut(): void }) {
   const save = async (key: keyof Settings, value: unknown, note = "Сохранено") => {
     const r = await api("POST", `settings/${key}`, { value });
     setOv((o) => (o ? { ...o, settings: r.settings } : o));
-    setToast(note);
+    // launch share / CA also go on chain: say what happened there
+    const oc = r.onchain as { signature?: string; skipped?: string; error?: string } | undefined;
+    setToast(oc ? `${note}. Ончейн: ${oc.signature ? "записано" : oc.error ? `ошибка: ${oc.error}` : oc.skipped}` : note);
   };
   const logout = async () => { await api("POST", "logout").catch(() => {}); localStorage.removeItem(PREVIEW_KEY); onOut(); };
   const paused = ov && (ov.settings.pause.trading || ov.settings.pause.deposits || ov.chain.onchain.paused);
@@ -367,7 +369,7 @@ function FeaturesTab({ s, save, preview }: { s: Settings; save: Save; preview: s
           </div>
           {f === "launch" && (
             <div className="row top-gap">
-              <Num label="Доля creator fees на выкуп и сжигание $ENSHRINC" suffix="%" value={buyback} onChange={setBuyback} />
+              <Num label="Доля creator fees на выкуп и сжигание $ENSHRINC" suffix="%" value={buyback} onChange={setBuyback} hint="0–50 (потолок в программе). Пишется ончейн; дев не платит больше доли, действовавшей при его запуске. Пока CA пустой, SOL копится в PDA выкупа." />
               <SaveBar dirty={buyback !== String(s.launch.buybackPct)} onSave={() => save("launch", { buybackPct: int(buyback) })} />
             </div>
           )}

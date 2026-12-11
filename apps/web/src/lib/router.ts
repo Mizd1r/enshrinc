@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-export type Route = "/" | "/terminal" | "/keys" | "/history" | "/tier" | "/security";
-const ROUTES: Route[] = ["/", "/terminal", "/keys", "/history", "/tier", "/security"];
+export type Route = "/" | "/terminal" | "/keys" | "/history" | "/tier" | "/security" | "/launch";
+const ROUTES: Route[] = ["/", "/terminal", "/keys", "/history", "/tier", "/security", "/launch"];
+/** Public coin page of Enshrinc Launch: /c/<mint> (no login). */
+export const coinMint = () => /^\/c\/([1-9A-HJ-NP-Za-km-z]{32,44})\/?$/.exec(location.pathname)?.[1] ?? null;
 const cur = (): Route => (ROUTES.includes(location.pathname as Route) ? (location.pathname as Route) : "/");
 const subs = new Set<() => void>();
 export function go(r: Route, search = "") {

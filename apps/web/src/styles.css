@@ -216,3 +216,13 @@ fieldset.routes legend { font-size: 13px; color: var(--soft); padding: 0 6px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 .linklike { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+
+/* Enshrinc Launch */
+.coin-page .coin-hero .row { align-items: flex-start; }
+.coin-title { margin: 0 0 6px; font-size: 26px; line-height: 1.15; overflow-wrap: anywhere; }
+.coin-hero .lead { margin: 12px 0; }
+.coin-hero > .row.wrap { margin-top: 10px; }
+.coin-preview { border-radius: 12px; object-fit: cover; border: 1px solid var(--line); margin: 4px 0 8px; }
+.card.inset { margin-top: 12px; background: var(--panel); box-shadow: none; }
+.card h4 { margin: 14px 0 6px; }
+textarea { width: 100%; resize: vertical; font: inherit; }

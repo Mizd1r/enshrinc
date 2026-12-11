@@ -36,6 +36,17 @@ export type ActionJson =
 export interface Prepared { id: string; nonce: string; leaf: string | null; mode: "stateful" | "stateless"; message: string; domain: string }
 export interface Quote { side: string; mint: string; inAmount: string; outAmount: string; minOut: string; priceImpactPct: number; route: string[]; feeBps: number; platformFeeLamports: string; expiresInSec: number }
 
+export interface LaunchEvent { signature: string; time: number | null; kind: "launch" | "buy" | "sell" | "withdraw" | "tighten" | "claim" | "other"; tokenDelta: string }
+export interface PublicLaunch {
+  mint: string; name: string | null; symbol: string | null; image: string | null; description: string;
+  links: { website: string | null; twitter: string | null; telegram: string | null };
+  devWallet: string; rules: { sellBpsPerDay: number; noWithdraw: boolean }; createdAt: number; createSignature: string | null;
+  supply: string; devHolding: string; sold: { today: string; total: string; leftToday: string }; buybackBps: number | null;
+  market: { venue: string; solReserves: string; tokenReserves: string } | null; pumpUrl: string; events: LaunchEvent[];
+}
+export interface MyLaunch { mint: string; name: string | null; symbol: string | null; image: string | null; createdAt: string; rules: { sellBps: number; noWithdraw: boolean } | null }
+export interface LaunchQuote { createBudgetLamports: string; buyLamports: string; outAmount: string; minOut: string; feeBps: number; expiresInSec: number }
+
 export class ApiError extends Error {
   status: number; code: string; rule?: string; details: Record<string, unknown>;
   constructor(status: number, body: any) {
@@ -96,6 +107,12 @@ export const api = {
   chart: (mint: string, range: string, signal?: AbortSignal) => call<{ pool: string | null; candles: Candle[] }>("GET", `/v1/tokens/${mint}/chart${q({ range })}`, undefined, { auth: false, signal }),
   prices: (mints: string[]) => call<{ prices: Record<string, number> }>("GET", `/v1/prices${q({ mints: mints.join(",") })}`, undefined, { auth: false }),
   tokenBuy: (lamports: string, slippageBps?: number) => call<{ transaction: string; outAmount: string; priceImpactPct: number }>("POST", "/v1/token/buy", { lamports, ...(slippageBps ? { slippageBps } : {}) }),
+  launchMeta: (b: { name: string; symbol: string; description?: string; website?: string; twitter?: string; telegram?: string; image: string }) => call<{ uri: string; image: string }>("POST", "/v1/launch/metadata", b),
+  launchQuote: (b: { vault: string; sessionKey: string; mint: string; name: string; symbol: string; uri: string; buyLamports: string; sellBps: number; noWithdraw: boolean; slippageBps: number }) => call<{ tx: TxToSign; quote: LaunchQuote }>("POST", "/v1/launch/quote", b),
+  launchTighten: (b: { vault: string; mint: string; sellBps: number; noWithdraw: boolean }) => call<{ tx: TxToSign }>("POST", "/v1/launch/tighten", b),
+  launchClaim: (vault: string) => call<{ signature: string; lamports: string }>("POST", "/v1/launch/claim", { vault }),
+  myLaunches: (vault: string) => call<{ claimableLamports: string; items: MyLaunch[] }>("GET", `/v1/vaults/${vault}/launches`),
+  publicLaunch: (mint: string) => call<PublicLaunch>("GET", `/v1/launch/${mint}`, undefined, { auth: false }),
   tokenSend: (signedTx: string) => call<{ signature: string }>("POST", "/v1/token/send", { signedTx }),
 };
 
@@ -108,6 +125,9 @@ export const RULE_TEXT: Record<string, string> = {
   expired: "This session key has expired",
   route_not_allowed: "This route (pump.fun / PumpSwap / Jupiter) is not allowed for this key",
   price_impact: "Price impact is too high for this key's slippage rule",
+  launch_limit: "Your launch rules: daily sell limit for this coin reached",
+  launch_locked: "Your launch rules: withdrawals of this coin are locked",
+  loosen: "Launch rules can only be tightened",
 };
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {

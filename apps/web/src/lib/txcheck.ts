@@ -80,3 +80,55 @@ export function checkSwap(b64: string, o: { relayer: string; sessionKey: string;
   if (u64At(x, 13) !== o.minOut) fail("minimum output differs from the quote");
   return bytes;
 }
+
+// ---------- Enshrinc Launch ----------
+const rdStr = (d: Uint8Array, o: number): [string, number] => {
+  const n = new DataView(d.buffer, d.byteOffset).getUint32(o, true);
+  if (n > 200 || o + 4 + n > d.length) fail("malformed coin data");
+  return [new TextDecoder().decode(d.slice(o + 4, o + 4 + n)), o + 4 + n];
+};
+/** At most this much of the vault pays pump's creation rent (unspent comes back on chain). */
+const MAX_CREATE_BUDGET = 50_000_000n;
+
+/**
+ * Session key + fresh mint keypair sign the launch: pump create_v2 with OUR vault as creator,
+ * the rules the dev picked, then (optionally) one buy with the quoted amounts.
+ */
+export function checkLaunch(b64: string, o: {
+  relayer: string; sessionKey: string; mint: string; programId: string; vault: string; name: string; symbol: string; uri: string;
+  sellBps: number; noWithdraw: boolean; buyLamports: bigint; minOut: bigint; maxFeeBps: number;
+}) {
+  const { msg, bytes } = decode(b64);
+  const keys = base(msg, { relayer: o.relayer, signer: o.sessionKey, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId, ATA_PROGRAM, PUMP_FUN] });
+  if (!keys.slice(0, msg.header.numRequiredSignatures).some((k) => k.equals(new PublicKey(o.mint)))) fail("the new coin's key is not a signer");
+  for (const ix of msg.compiledInstructions) {
+    if (keys[ix.programIdIndex].equals(PUMP_FUN) && !(ix.data.length === 8 && INIT_UVA.every((b, i) => ix.data[i] === b))) fail("unexpected pump.fun instruction");
+  }
+  const d = ours(msg, o.programId);
+  const creates = d.filter((x) => x[0] === IX.LAUNCH_CREATE), swaps = d.filter((x) => x[0] === IX.SESSION_SWAP);
+  if (creates.length !== 1 || swaps.length !== (o.buyLamports > 0n ? 1 : 0) || d.length !== creates.length + swaps.length) fail("expected one launch (+ one buy)");
+  const c = creates[0];
+  if (u64At(c, 2) > MAX_CREATE_BUDGET) fail("creation budget too high");
+  if (u16At(c, 10) !== o.sellBps || c[12] !== (o.noWithdraw ? 1 : 0)) fail("the rules differ from what you chose");
+  const cd = c.slice(13);
+  if (![214, 144, 76, 236, 95, 139, 49, 180].every((b, i) => cd[i] === b)) fail("not a pump.fun create");
+  let p = 8, name: string, symbol: string, uri: string;
+  [name, p] = rdStr(cd, p); [symbol, p] = rdStr(cd, p); [uri, p] = rdStr(cd, p);
+  if (name !== o.name || symbol !== o.symbol || uri !== o.uri) fail("coin name / ticker / metadata differ");
+  if (!new PublicKey(cd.slice(p, p + 32)).equals(new PublicKey(o.vault))) fail("the creator would not be your wallet");
+  if (cd[p + 32] !== 0) fail("mayhem mode");
+  if (o.buyLamports > 0n) {
+    const x = swaps[0];
+    if (x[1] !== 0 || u16At(x, 3) > o.maxFeeBps || u64At(x, 5) !== o.buyLamports || u64At(x, 13) !== o.minOut) fail("the first buy differs from the quote");
+  }
+  return bytes;
+}
+
+/** Privy wallet tightens one launch's rules. */
+export function checkLaunchTighten(b64: string, o: { relayer: string; guardian: string; programId: string; sellBps: number; noWithdraw: boolean }) {
+  const { msg, bytes } = decode(b64);
+  base(msg, { relayer: o.relayer, signer: o.guardian, programs: [new PublicKey(o.programId), ComputeBudgetProgram.programId] });
+  const d = ours(msg, o.programId);
+  if (d.length !== 1 || d[0][0] !== IX.LAUNCH_TIGHTEN || u16At(d[0], 1) !== o.sellBps || d[0][3] !== (o.noWithdraw ? 1 : 0)) fail("expected a single rules update");
+  return bytes;
+}

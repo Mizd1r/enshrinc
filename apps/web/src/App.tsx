@@ -4,7 +4,7 @@ import { Enshrinc, SHAPE_BALANCED } from "../../../packages/enshrinc-sdk/src/ind
 import { api, errorText, endAdminPreview, type Config, type Me } from "./lib/api.ts";
 import { useAccount } from "./lib/account.tsx";
 import { WalletProvider, useWallet } from "./lib/wallet.tsx";
-import { go, useRoute, type Route } from "./lib/router.ts";
+import { go, useRoute, coinMint, type Route } from "./lib/router.ts";
 import { unhex } from "./lib/keystore.ts";
 import { signer } from "./lib/signer.ts";
 import { Onboarding } from "./pages/Onboarding.tsx";
@@ -17,8 +17,12 @@ const Keys = lazy(() => import("./pages/Keys.tsx").then((m) => ({ default: m.Key
 const History = lazy(() => import("./pages/History.tsx").then((m) => ({ default: m.History })));
 const Tier = lazy(() => import("./pages/Tier.tsx").then((m) => ({ default: m.Tier })));
 const Security = lazy(() => import("./pages/Security.tsx").then((m) => ({ default: m.Security })));
+const Launch = lazy(() => import("./pages/Launch.tsx").then((m) => ({ default: m.Launch })));
+const Coin = lazy(() => import("./pages/Coin.tsx").then((m) => ({ default: m.Coin })));
 
 const NAV: [Route, string][] = [["/", "Wallet"], ["/terminal", "Terminal"], ["/keys", "Keys"], ["/history", "History"], ["/tier", "Tier"], ["/security", "Security"]];
+/** Hidden updates add their sections only when the API lists them as switched on. */
+const navFor = (cfg: Config): [Route, string][] => (cfg.features.launch ? [...NAV.slice(0, 2), ["/launch", "Launch"], ...NAV.slice(2)] : NAV);
 
 export function Splash({ text = "Loading…" }: { text?: string }) {
   return <div className="splash" role="main"><img src="/favicon.svg" width={48} height={42} alt="" /><p className="muted">{text}</p></div>;
@@ -42,6 +46,12 @@ export default function App() {
     return () => { live = false; };
   }, [acc.authenticated]);
 
+  // public coin page of Enshrinc Launch: no login (only while the update is visible)
+  const coin = coinMint();
+  if (coin && !err) {
+    if (!cfg) return <Splash />;
+    if (cfg.features.launch) return <Suspense fallback={<Splash />}><Coin mint={coin} cfg={cfg} /></Suspense>;
+  }
   if (err) return <div className="center-page"><Notice kind="error">{err}</Notice><Button onClick={() => location.reload()}>Retry</Button></div>;
   if (!acc.ready) return hasSession() ? <Splash /> : <Login onLogin={null} />;
   if (!acc.authenticated) return <Login onLogin={acc.login} />;
@@ -95,12 +105,13 @@ function Shell() {
     try { return new Enshrinc(new PublicKey(w.cfg.programId)).vaultPda(unhex(v.pubkey), new PublicKey(v.guardian), SHAPE_BALANCED, v.depth).toBase58() === v.address && (!w.key || w.key.pubkey === v.pubkey.toLowerCase()); }
     catch { return false; }
   }, [w.vault, w.key, w.cfg.programId]);
-  const page = route === "/terminal" ? <Terminal /> : route === "/keys" ? <Keys /> : route === "/history" ? <History /> : route === "/tier" ? <Tier /> : route === "/security" ? <Security /> : <Home />;
+  const nav = navFor(w.cfg);
+  const page = route === "/launch" && w.cfg.features.launch ? <Launch /> : route === "/terminal" ? <Terminal /> : route === "/keys" ? <Keys /> : route === "/history" ? <History /> : route === "/tier" ? <Tier /> : route === "/security" ? <Security /> : <Home />;
   return (
     <div className="app">
       <header className="top">
         <a href="/" className="logo" aria-label="Enshrinc home" onClick={(e) => { e.preventDefault(); go("/"); }}><img src="/logo.svg" alt="Enshrinc" width={132} height={28} /></a>
-        <nav className="nav">{NAV.map(([r, l]) => <a key={r} href={r} className={route === r ? "on" : ""} onClick={(e) => { e.preventDefault(); go(r); }}>{l}</a>)}</nav>
+        <nav className="nav">{nav.map(([r, l]) => <a key={r} href={r} className={route === r ? "on" : ""} onClick={(e) => { e.preventDefault(); go(r); }}>{l}</a>)}</nav>
         <div className="grow" />
         <button className={`lock ${w.unlocked ? "open" : ""}`} onClick={() => (w.unlocked ? void signer.lock() : void w.unlock())} title={w.unlocked ? "SHRINCS key unlocked: click to lock" : "SHRINCS key locked"} disabled={!w.key}>{w.unlocked ? "Unlocked" : "Locked"}</button>
         {acc.label && <span className="muted small hide-sm">{acc.label}</span>}
@@ -116,7 +127,7 @@ function Shell() {
           </>
         )}
       </main>
-      <nav className="tabbar" aria-label="Sections">{NAV.map(([r, l]) => <a key={r} href={r} className={route === r ? "on" : ""} onClick={(e) => { e.preventDefault(); go(r); }}>{l}</a>)}</nav>
+      <nav className="tabbar" aria-label="Sections">{nav.map(([r, l]) => <a key={r} href={r} className={route === r ? "on" : ""} onClick={(e) => { e.preventDefault(); go(r); }}>{l}</a>)}</nav>
       <footer className="foot muted small">Enshrinc — the first SHRINCS platform on Solana · <a href={`https://solscan.io/account/${w.cfg.programId}`} target="_blank" rel="noopener noreferrer">Program {w.cfg.programId.slice(0, 4)}…{w.cfg.programId.slice(-4)}</a> · <a href="https://github.com/Mizd1r/enshrinc" target="_blank" rel="noopener noreferrer">Source</a></footer>
     </div>
   );

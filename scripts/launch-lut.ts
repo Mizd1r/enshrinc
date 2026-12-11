@@ -6,8 +6,6 @@ import { readFileSync } from "node:fs";
 import { AddressLookupTableProgram, Connection, Keypair, PublicKey, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import { lutAddresses } from "../apps/api/src/launch.ts";
 
-const [rpc, payerPath, pid, treasury] = process.argv.slice(2);
-if (!treasury) throw new Error("usage: node scripts/launch-lut.ts <rpc> <payer.json> <program-id> <treasury>");
 export async function createLaunchLut(conn: Connection, payer: Keypair, programId: PublicKey, treasury: PublicKey, freeze = true) {
   const addrs = await lutAddresses({ conn, programId, treasury });
   const slot = await conn.getSlot("finalized");
@@ -21,6 +19,8 @@ export async function createLaunchLut(conn: Connection, payer: Keypair, programI
   return { lut, n: addrs.length };
 }
 if (import.meta.url === `file://${process.argv[1]}`) {
+  const [rpc, payerPath, pid, treasury] = process.argv.slice(2);
+  if (!treasury) throw new Error("usage: node scripts/launch-lut.ts <rpc> <payer.json> <program-id> <treasury>");
   const conn = new Connection(rpc, "confirmed");
   const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(payerPath, "utf8"))));
   const r = await createLaunchLut(conn, payer, new PublicKey(pid), new PublicKey(treasury));
