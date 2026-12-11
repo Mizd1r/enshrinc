@@ -103,13 +103,3 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
 /* prerendered login (index.html) stays hidden for returning users; see public/boot.js */
 .no-pre #pre { visibility: hidden; }
 
-/* login background: brand-violet gradient on #000004 with a glow rising from the bottom.
-   Pure CSS (no images/video); the two glow layers drift slowly via transform only. */
-.login-bg { background: radial-gradient(120% 70% at 50% 120%, rgba(124, 66, 250, .55) 0%, rgba(94, 37, 228, .28) 35%, rgba(48, 5, 157, .10) 60%, rgba(0, 0, 4, 0) 80%), linear-gradient(180deg, #000004 0%, #05020f 55%, #0c0424 100%); }
-.login-glow { position: absolute; left: 50%; bottom: -38vh; width: 120vw; height: 75vh; margin-left: -60vw; border-radius: 50%; will-change: transform; }
-.login-glow-a { background: radial-gradient(closest-side, rgba(157, 107, 255, .55), rgba(124, 66, 250, .22) 55%, rgba(124, 66, 250, 0)); animation: login-drift-a 14s ease-in-out infinite alternate; }
-.login-glow-b { bottom: -30vh; width: 70vw; height: 50vh; margin-left: -35vw; background: radial-gradient(closest-side, rgba(242, 232, 252, .28), rgba(172, 127, 251, .12) 50%, rgba(172, 127, 251, 0)); animation: login-drift-b 18s ease-in-out infinite alternate; }
-@keyframes login-drift-a { 0% { transform: translate3d(-8%, 0, 0) scale(1); } 100% { transform: translate3d(8%, -4%, 0) scale(1.08); } }
-@keyframes login-drift-b { 0% { transform: translate3d(10%, 2%, 0) scale(.95); opacity: .8; } 100% { transform: translate3d(-10%, -3%, 0) scale(1.05); opacity: 1; } }
-.login-panel-glow { background: radial-gradient(100% 100% at 50% 100%, rgba(124, 66, 250, .45) 0%, rgba(94, 37, 228, .18) 40%, rgba(0, 0, 4, 0) 75%); }
-@media (prefers-reduced-motion: reduce) { .login-glow { animation: none; } }
