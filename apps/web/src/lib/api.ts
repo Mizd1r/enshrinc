@@ -41,6 +41,18 @@ export type ActionJson =
 export interface Prepared { id: string; nonce: string; leaf: string | null; mode: "stateful" | "stateless"; message: string; domain: string }
 export interface Quote { side: string; mint: string; inAmount: string; outAmount: string; minOut: string; priceImpactPct: number; route: string[]; feeBps: number; platformFeeLamports: string; expiresInSec: number }
 
+export type OrderKind = "limit_buy" | "take_profit" | "stop_loss" | "trailing_stop";
+export interface Order {
+  id: string; vault: string; sessionKey: string; mint: string; kind: OrderKind; side: "buy" | "sell"; amount: string | null; sellBps: number | null;
+  triggerPrice: number | null; trailBps: number | null; peakPrice: number | null; refPrice: number | null; stopPrice: number | null; slippageBps: number; groupId: string | null;
+  status: "active" | "executing" | "filled" | "cancelled" | "failed" | "expired"; attempts: number; error: string | null; signature: string | null;
+  fillPrice: number | null; inAmount: string | null; outAmount: string | null; expiresAt: string; createdAt: string;
+}
+export interface NewOrder {
+  vault: string; sessionKey: string; mint: string; kind: OrderKind; amount?: string; sellBps?: number; triggerPrice?: number; triggerPct?: number; trailBps?: number;
+  slippageBps: number; expiresInSec?: number; ocoWith?: string;
+}
+
 export interface LaunchEvent { signature: string; time: number | null; kind: "launch" | "buy" | "sell" | "withdraw" | "tighten" | "claim" | "other"; tokenDelta: string }
 export interface PublicLaunch {
   mint: string; name: string | null; symbol: string | null; image: string | null; description: string;
@@ -140,6 +152,14 @@ export const api = {
     toggle: (vault: string, on: boolean) => call<{ tx: TxToSign }>("POST", "/v1/stealth/toggle", { vault, on }),
     gather: (vault: string) => call<{ signatures: string[] }>("POST", "/v1/stealth/gather", { vault }),
   },
+  orders: {
+    keys: (vault: string) => call<{ keys: { key: string; since: string }[] }>("GET", `/v1/orders/keys/${vault}`),
+    trustKey: (vault: string, secret: string) => call<{ key: string }>("POST", "/v1/orders/keys", { vault, secret }),
+    forgetKey: (vault: string, key: string) => call<{ ok: boolean }>("POST", "/v1/orders/keys/forget", { vault, key }),
+    list: (vault: string, status: "active" | "done" = "active") => call<{ items: Order[] }>("GET", `/v1/orders/list/${vault}${q({ status })}`),
+    create: (b: NewOrder) => call<Order>("POST", "/v1/orders", b),
+    cancel: (id: string) => call<Order>("POST", `/v1/orders/${id}/cancel`),
+  },
   lend: {
     traders: (sort?: string) => call<{ items: TraderRow[] }>("GET", `/v1/lend/traders${q({ sort })}`, undefined, { auth: false }),
     trader: (handle: string) => call<{ trader: TraderRow; mandates: PublicMandate[] }>("GET", `/v1/lend/traders/${encodeURIComponent(handle)}`, undefined, { auth: false }),
@@ -178,6 +198,7 @@ export const RULE_TEXT: Record<string, string> = {
   positions_full: "A mandate holds at most 8 tokens at once",
   closed: "This mandate is closed",
   not_accepting: "This trader is not taking requests",
+  stealth_spread: "Your Stealth balance is spread over several addresses",
 };
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {

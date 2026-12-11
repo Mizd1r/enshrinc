@@ -137,6 +137,26 @@ const MIGRATIONS: string[] = [
   `CREATE TABLE stealth_subs (address TEXT PRIMARY KEY, vault TEXT NOT NULL REFERENCES vaults(address), idx SMALLINT NOT NULL,
      last_trade_at TIMESTAMPTZ, index_cursor TEXT, UNIQUE (vault, idx));
    ALTER TABLE vaults ADD COLUMN stealth BOOLEAN NOT NULL DEFAULT false, ADD COLUMN stealth_next_at TIMESTAMPTZ;`,
+  // 6: Limit / TP / SL orders: session keys the owner trusted to the server (sealed), and the orders
+  `CREATE TABLE order_keys (
+     pubkey TEXT PRIMARY KEY, vault TEXT NOT NULL REFERENCES vaults(address), user_id BIGINT NOT NULL REFERENCES users(id),
+     iv TEXT NOT NULL, ct TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+   CREATE INDEX order_keys_vault ON order_keys(vault);
+   CREATE TABLE orders (
+     id UUID PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id), vault TEXT NOT NULL REFERENCES vaults(address),
+     session_key TEXT NOT NULL, mint TEXT NOT NULL,
+     kind TEXT NOT NULL,                -- limit_buy | take_profit | stop_loss | trailing_stop
+     amount NUMERIC,                    -- buy: lamports in; sell: raw token units (null = sell_bps of the holding)
+     sell_bps INT,
+     trigger_price DOUBLE PRECISION,    -- USD per token (null for trailing_stop)
+     trail_bps INT, peak_price DOUBLE PRECISION, ref_price DOUBLE PRECISION,
+     slippage_bps INT NOT NULL, group_id UUID,          -- one-cancels-other (TP + SL placed together)
+     status TEXT NOT NULL DEFAULT 'active', -- active | executing | filled | cancelled | failed | expired
+     attempts INT NOT NULL DEFAULT 0, next_try_at TIMESTAMPTZ, error TEXT, signature TEXT,
+     fill_price DOUBLE PRECISION, in_amount NUMERIC, out_amount NUMERIC,
+     expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+   CREATE INDEX orders_active ON orders(mint) WHERE status = 'active';
+   CREATE INDEX orders_vault ON orders(vault, created_at DESC);`,
 ];
 
 export async function connectDb(url: string): Promise<Db> {

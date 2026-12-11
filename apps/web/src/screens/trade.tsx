@@ -1,6 +1,6 @@
 /* Trade terminal: search, token card, market-cap chart, trade panel with the session key's rules
    explained inline, your positions and your trades in this token. */
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import bs58 from "bs58";
 import {
   RiCloseLine, RiExternalLinkLine, RiGlobalLine, RiKey2Line, RiSearchLine, RiTelegramLine, RiTwitterXLine, RiErrorWarningLine, RiFlashlightLine,
@@ -24,6 +24,8 @@ import { useTokens } from "../lib/tokens.ts";
 import { useSessions } from "../lib/useSessions.ts";
 import { Callout, CopyText, Delta, Empty, ExtLink, H2, PageHead, Panel, Row, TokenIcon, Tray, usePoll } from "../ui/kit.tsx";
 
+const OrderPanel = lazy(() => import("./orders.tsx").then((m) => ({ default: m.OrderPanel })));
+const OrdersList = lazy(() => import("./orders.tsx").then((m) => ({ default: m.OrdersList })));
 const AreaChartCard = lazy(() => import("@/components/application/charts/area-chart-card").then((m) => ({ default: m.AreaChartCard })));
 
 const STAGE: Record<string, string> = { bonding_curve: "pump.fun bonding curve", graduated: "Migrated · PumpSwap", amm: "AMM pool", unknown: "Unknown venue" };
@@ -177,7 +179,25 @@ function ruleProblem(s: Session, mint: string, side: "buy" | "sell", lamportsIn:
   return null;
 }
 
+/** Market / Limit / TP-SL tabs when the orders update is on; otherwise just the market panel. */
 function TradePanel({ token, sellPct, onTraded }: { token: TokenInfo; sellPct: number | null; onTraded(): void }) {
+  const w = useWallet();
+  const [tab, setTab] = useState<"market" | "limit" | "tpsl">("market");
+  if (!w.cfg.features.orders) return <MarketPanel token={token} sellPct={sellPct} onTraded={onTraded} />;
+  return (
+    <Tray className="trade flex flex-col gap-4">
+      <SegmentedControl aria-label="Order type" selectedKeys={[tab]} onSelectionChange={(k) => { const v = [...k][0]; if (v) setTab(v as typeof tab); }} className="w-full [&>*]:flex-1">
+        <SegmentedControlItem id="market">Market</SegmentedControlItem>
+        <SegmentedControlItem id="limit">Limit</SegmentedControlItem>
+        <SegmentedControlItem id="tpsl">TP / SL</SegmentedControlItem>
+      </SegmentedControl>
+      {tab === "market" ? <MarketPanel token={token} sellPct={sellPct} onTraded={onTraded} bare />
+        : <Suspense fallback={<Skeleton className="h-80 rounded-[20px]" />}><OrderPanel key={tab} token={token} mode={tab} onPlaced={onTraded} /></Suspense>}
+    </Tray>
+  );
+}
+
+function MarketPanel({ token, sellPct, onTraded, bare }: { token: TokenInfo; sellPct: number | null; onTraded(): void; bare?: boolean }) {
   const w = useWallet();
   const { items, local, reload } = useSessions();
   const usable = useMemo(() => (items ?? []).filter((s) => !s.expired && local.some((l) => l.pubkey === s.key)), [items, local]);
@@ -244,8 +264,9 @@ function TradePanel({ token, sellPct, onTraded }: { token: TokenInfo; sellPct: n
   const outSym = side === "buy" ? token.symbol : "SOL";
   const presets = side === "buy" ? ["0.05", "0.1", "0.5", "1"] : ["25", "50", "75", "100"];
 
+  const Wrap = bare ? Fragment : Tray;
   return (
-    <Tray className="trade flex flex-col gap-4">
+    <Wrap {...(bare ? {} : { className: "trade flex flex-col gap-4" })}>
       <SegmentedControl aria-label="Side" selectedKeys={[side]} onSelectionChange={(k) => { const v = [...k][0]; if (v) { setSide(v as "buy" | "sell"); setAmt(""); } }} className="w-full [&>*]:flex-1">
         <SegmentedControlItem id="buy">Buy</SegmentedControlItem>
         <SegmentedControlItem id="sell">Sell</SegmentedControlItem>
@@ -338,7 +359,7 @@ function TradePanel({ token, sellPct, onTraded }: { token: TokenInfo; sellPct: n
         </button>
       )}
       <p className="flex items-center gap-1.5 text-caption-1-regular text-text-tertiary"><RiInformationLine className="size-4 shrink-0" />No signature per trade. The session key can trade but never withdraw. Network fees are paid by Enshrinc.</p>
-    </Tray>
+    </Wrap>
   );
 }
 
@@ -437,6 +458,7 @@ export default function Trade() {
           <div className="grid gap-4 lg:grid-cols-[1fr_420px]">
             <Tray><div className="rounded-[20px] bg-app-tile"><Empty icon={RiSearchLine} title="Open a token" text="Paste a token address (CA) or search by name to open a token." /></div></Tray>
             <PositionsMini positions={positions} onOpen={open} />
+            {!!w.cfg.features.orders && <div className="lg:col-span-2"><Suspense fallback={null}><OrdersList /></Suspense></div>}
           </div>
         ) : tokErr ? (
           <div className="flex flex-col gap-4">
@@ -459,6 +481,7 @@ export default function Trade() {
               <PositionsMini positions={positions} onOpen={open} />
               <MyTrades mint={mint} sym={token?.symbol ?? short(mint)} tick={tick} />
             </div>
+            {!!w.cfg.features.orders && <div className="min-w-0 lg:col-start-1"><Suspense fallback={null}><OrdersList mint={mint} tick={tick} title="Open orders in this token" /></Suspense></div>}
           </div>
         )}
       </Panel>

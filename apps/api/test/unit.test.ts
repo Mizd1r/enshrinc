@@ -611,3 +611,271 @@ test("stealth: hidden update is off by default", () => {
   assert.equal(featureVisible("admin", false), false);
   assert.equal(featureVisible("admin", true), true);
 });
+
+// ---------------- Limit / TP / SL orders ----------------
+import * as Orders from "../src/orders.ts";
+import { ApiError, ruleViolation, bad as badReq } from "../src/errors.ts";
+
+const order = (p: Partial<Orders.Order>): Orders.Order => ({
+  id: Math.random().toString(36).slice(2), userId: 1, vault: "V", sessionKey: "K", mint: "M", kind: "take_profit", amount: null, sellBps: 10_000,
+  triggerPrice: 2, trailBps: null, peakPrice: null, refPrice: 1, slippageBps: 300, groupId: null, status: "active", attempts: 0, nextTryAt: null,
+  error: null, signature: null, fillPrice: null, inAmount: null, outAmount: null, expiresAt: Date.now() + 86_400_000, createdAt: Date.now(), ...p,
+});
+
+function memStore(list: Orders.Order[]) {
+  const store: Orders.OrderStore = {
+    async active(now) { return list.filter((o) => o.status === "active" && (o.nextTryAt === null || o.nextTryAt <= now)).map((o) => ({ ...o })); },
+    async claim(id) { const o = list.find((x) => x.id === id); if (!o || o.status !== "active") return false; o.status = "executing"; return true; },
+    async update(id, p) { Object.assign(list.find((x) => x.id === id)!, p); },
+    async cancelGroup(g, except) { for (const o of list) if (o.groupId === g && o.id !== except && o.status === "active") o.status = "cancelled"; },
+    async failKey(v, k, why) { for (const o of list) if (o.vault === v && o.sessionKey === k && o.status === "active") { o.status = "failed"; o.error = why; } },
+    async expire(now) { for (const o of list) if (o.status === "active" && o.expiresAt <= now) o.status = "expired"; },
+  };
+  return store;
+}
+function worker(list: Orders.Order[], prices: Record<string, number>, fill: (o: Orders.Order) => Promise<Orders.FillResult> = async () => ({ signature: "SIG", inAmount: "1", outAmount: "2" }), enabled = true) {
+  const fills: string[] = [];
+  const logs: string[] = [];
+  const d: Orders.WorkerDeps = {
+    store: memStore(list), prices: async (m) => new Map(m.filter((x) => x in prices).map((x) => [x, prices[x]])),
+    fill: async (o) => { fills.push(o.id); return fill(o); }, enabled: async () => enabled, log: async (_s, e) => { logs.push(String(e)); },
+  };
+  return { d, fills, logs };
+}
+
+test("orders: trigger conditions for each type", () => {
+  assert.equal(Orders.triggered({ kind: "limit_buy", triggerPrice: 1, trailBps: null, peakPrice: null }, 1.01), false);
+  assert.equal(Orders.triggered({ kind: "limit_buy", triggerPrice: 1, trailBps: null, peakPrice: null }, 1), true);
+  assert.equal(Orders.triggered({ kind: "take_profit", triggerPrice: 2, trailBps: null, peakPrice: null }, 1.99), false);
+  assert.equal(Orders.triggered({ kind: "take_profit", triggerPrice: 2, trailBps: null, peakPrice: null }, 2.5), true);
+  assert.equal(Orders.triggered({ kind: "stop_loss", triggerPrice: 0.5, trailBps: null, peakPrice: null }, 0.51), false);
+  assert.equal(Orders.triggered({ kind: "stop_loss", triggerPrice: 0.5, trailBps: null, peakPrice: null }, 0.4), true);
+  // trailing 10%: peak 2 -> fires at <= 1.8
+  assert.equal(Orders.triggered({ kind: "trailing_stop", triggerPrice: null, trailBps: 1000, peakPrice: 2 }, 1.81), false);
+  assert.equal(Orders.triggered({ kind: "trailing_stop", triggerPrice: null, trailBps: 1000, peakPrice: 2 }, 1.8), true);
+  // garbage prices never fire
+  for (const p of [0, -1, NaN, Infinity]) assert.equal(Orders.triggered({ kind: "stop_loss", triggerPrice: 0.5, trailBps: null, peakPrice: null }, p), false);
+  assert.equal(Orders.nextPeak({ kind: "trailing_stop", peakPrice: 2 }, 3), 3);
+  assert.equal(Orders.nextPeak({ kind: "trailing_stop", peakPrice: 2 }, 1), 2);
+  assert.equal(Orders.nextPeak({ kind: "take_profit", peakPrice: null }, 3), null);
+});
+
+test("orders: trigger from an exact price or a % from the current price", () => {
+  assert.equal(Orders.resolveTrigger("take_profit", { triggerPrice: 3 }, 1), 3);
+  assert.ok(Math.abs(Orders.resolveTrigger("take_profit", { triggerPct: 50 }, 2)! - 3) < 1e-12);
+  assert.ok(Math.abs(Orders.resolveTrigger("stop_loss", { triggerPct: 20 }, 2)! - 1.6) < 1e-12);
+  assert.ok(Math.abs(Orders.resolveTrigger("limit_buy", { triggerPct: 10 }, 1)! - 0.9) < 1e-12);
+  assert.equal(Orders.resolveTrigger("trailing_stop", {}, 1), null);
+  assert.throws(() => Orders.resolveTrigger("stop_loss", { triggerPct: 100 }, 1), /100%/);
+  assert.throws(() => Orders.resolveTrigger("stop_loss", { triggerPrice: 0 }, 1), /> 0/);
+  assert.throws(() => Orders.resolveTrigger("stop_loss", {}, 1), /trigger price/);
+  assert.throws(() => Orders.resolveTrigger("take_profit", { triggerPct: 10 }, null), /No price/);
+});
+
+test("orders: trusted key is sealed to its vault and pubkey; wrong master / vault / tamper refuse to open", () => {
+  const m = Orders.masterKey("11".repeat(32))!;
+  const kp = Keypair.generate();
+  const { seed, pub } = Orders.parseSecret(bs58.encode(kp.secretKey));
+  assert.equal(pub, kp.publicKey.toBase58());
+  const s = Orders.sealSeed(m, "V1", pub, seed);
+  assert.deepEqual(Orders.openSeed(m, "V1", pub, s), seed);
+  assert.throws(() => Orders.openSeed(Orders.masterKey("22".repeat(32))!, "V1", pub, s));
+  assert.throws(() => Orders.openSeed(m, "V2", pub, s));
+  const ct = Buffer.from(s.ct, "base64"); ct[0] ^= 1;
+  assert.throws(() => Orders.openSeed(m, "V1", pub, { iv: s.iv, ct: ct.toString("base64") }));
+  // corrupted export (pubkey half doesn't match the seed) and junk
+  const bad64 = Uint8Array.from(kp.secretKey); bad64[40] ^= 1;
+  assert.throws(() => Orders.parseSecret(bs58.encode(bad64)), /corrupted/);
+  assert.throws(() => Orders.parseSecret("0OIl"), /base58/);
+  assert.throws(() => Orders.masterKey("abc"), /64 hex/);
+  assert.equal(Orders.masterKey(""), null);
+});
+
+test("orders worker: fills what fired at that price, leaves the rest, records the fill", async () => {
+  const tp = order({ kind: "take_profit", triggerPrice: 2 });
+  const sl = order({ kind: "stop_loss", triggerPrice: 0.5, mint: "N" });
+  const lb = order({ kind: "limit_buy", triggerPrice: 1.5, amount: 1000n, sellBps: null });
+  const unpriced = order({ kind: "stop_loss", triggerPrice: 9, mint: "X" });
+  const list = [tp, sl, lb, unpriced];
+  const w = worker(list, { M: 2.1, N: 0.6 });
+  const filled = await Orders.tick(w.d);
+  assert.deepEqual(filled, [tp.id]);
+  assert.equal(tp.status, "filled");
+  assert.equal(tp.signature, "SIG");
+  assert.equal(tp.fillPrice, 2.1);
+  for (const o of [sl, lb, unpriced]) assert.equal(o.status, "active");
+});
+
+test("orders worker: off / paused does nothing; expired orders expire unfilled", async () => {
+  const o = order({ kind: "take_profit", triggerPrice: 1 });
+  let w = worker([o], { M: 5 }, undefined, false);
+  assert.deepEqual(await Orders.tick(w.d), []);
+  assert.equal(o.status, "active");
+  const old = order({ kind: "take_profit", triggerPrice: 1, expiresAt: Date.now() - 1 });
+  w = worker([old], { M: 5 });
+  assert.deepEqual(await Orders.tick(w.d), []);
+  assert.equal(old.status, "expired");
+  assert.equal(w.fills.length, 0);
+});
+
+test("orders worker: trailing stop follows the peak up, fires on the pullback", async () => {
+  const o = order({ kind: "trailing_stop", triggerPrice: null, trailBps: 1000, peakPrice: 1 });
+  const prices: Record<string, number> = { M: 1.5 };
+  const w = worker([o], prices);
+  await Orders.tick(w.d);
+  assert.equal(o.peakPrice, 1.5);
+  assert.equal(o.status, "active");
+  prices.M = 1.36; // > 1.35 = 1.5 * 0.9
+  await Orders.tick(w.d);
+  assert.equal(o.status, "active");
+  prices.M = 1.34;
+  await Orders.tick(w.d);
+  assert.equal(o.status, "filled");
+  assert.equal(o.peakPrice, 1.5, "a fall never lowers the peak");
+});
+
+test("orders worker: TP + SL pair — the first to fill cancels the other", async () => {
+  const tp = order({ kind: "take_profit", triggerPrice: 2, groupId: "G" });
+  const sl = order({ kind: "stop_loss", triggerPrice: 3, groupId: "G" }); // both fire at 2.5: only one may sell
+  const w = worker([tp, sl], { M: 2.5 });
+  await Orders.tick(w.d);
+  assert.equal(w.fills.length, 1);
+  assert.deepEqual([tp.status, sl.status].sort(), ["cancelled", "filled"]);
+});
+
+test("orders worker: key-rule errors fail the order with the reason; transient errors retry, then fail", async () => {
+  const a = order({ kind: "take_profit", triggerPrice: 1 });
+  let w = worker([a], { M: 2 }, async () => { throw ruleViolation("token_not_allowed", "This token is not in the key's allowed list"); });
+  await Orders.tick(w.d);
+  assert.equal(a.status, "failed");
+  assert.match(a.error!, /allowed list/);
+
+  const b = order({ kind: "take_profit", triggerPrice: 1 });
+  let n = 0;
+  w = worker([b], { M: 2 }, async () => { n++; throw new ApiError(502, "no_route", "No route for this trade"); });
+  let t = Date.now();
+  w.d.now = () => (t += 10 * 60_000); // each pass is past the previous backoff
+  for (let i = 0; i < 5; i++) await Orders.tick(w.d);
+  assert.equal(n, Orders.MAX_ATTEMPTS);
+  assert.equal(b.status, "failed");
+  assert.equal(b.attempts, Orders.MAX_ATTEMPTS);
+
+  // a revoked / expired key fails every order that uses it, not just the one that fired
+  const c1 = order({ kind: "take_profit", triggerPrice: 1 });
+  const c2 = order({ kind: "stop_loss", triggerPrice: 0.1 });
+  const other = order({ kind: "stop_loss", triggerPrice: 0.1, sessionKey: "K2" });
+  w = worker([c1, c2, other], { M: 2 }, async () => { throw ruleViolation("expired", "This session key has expired"); });
+  await Orders.tick(w.d);
+  assert.equal(c1.status, "failed");
+  assert.equal(c2.status, "failed");
+  assert.equal(other.status, "active");
+
+  // trading paused at fill time: back to active, no attempt counted
+  const p = order({ kind: "take_profit", triggerPrice: 1 });
+  w = worker([p], { M: 2 }, async () => { throw new ApiError(503, "paused", "Trading is paused"); });
+  await Orders.tick(w.d);
+  assert.equal(p.status, "active");
+  assert.equal(p.attempts, 0);
+});
+
+test("orders: which errors are final", () => {
+  assert.equal(Orders.isPermanent(ruleViolation("daily_limit", "x")), true);
+  assert.equal(Orders.isPermanent(ruleViolation("price_impact", "x")), false);
+  assert.equal(Orders.isPermanent(badReq("Not enough SOL in the wallet")), true);
+  assert.equal(Orders.isPermanent(new ApiError(502, "no_route", "x")), false);
+  assert.equal(Orders.isPermanent(new ApiError(422, "tx_failed", "x")), false);
+  assert.equal(Orders.isPermanent(new Error("rpc down")), false);
+});
+
+test("orders: hidden update is off by default and the flag validates", async () => {
+  assert.equal(DEFAULTS.features.orders, "off");
+  const s = new SettingsStore({ query: async () => { throw new Error("db touched"); } } as any);
+  await assert.rejects(s.set("features", { ...DEFAULTS.features, orders: "yes" as any }), /off \| admin \| on/);
+  await assert.rejects(s.set("features", { ...DEFAULTS.features, orders: "admin" }), /db touched/);
+});
+
+import { SESSION as SESS } from "../../../packages/enshrinc-sdk/src/index.ts";
+function ordersCtx(o: { mints?: PublicKey[]; perTrade?: bigint; maxSlip?: number; expiresAt?: number; trusted?: boolean; price?: number | null; active?: number } = {}) {
+  const sess = new Uint8Array(SESS.LEN);
+  sess[0] = DISC.SESSION;
+  sess.set(encodeRules({ mode: o.mints ? MODE.ALLOWLIST : MODE.ANY, routes: 7, maxSlippageBps: o.maxSlip ?? 500, perTradeLamports: o.perTrade ?? 1_000_000_000n, dailyLamports: 5_000_000_000n, expiresAt: BigInt(o.expiresAt ?? Math.floor(Date.now() / 1000) + 86400), mints: o.mints ?? [] } as any), SESS.RULES);
+  const inserted: any[][] = [];
+  const c: any = {
+    chain: { program: new Enshrinc(new PublicKey(PID)), conn: { getAccountInfo: async () => ({ data: sess, lamports: 1 }) } },
+    settings: { get: async () => ({ ...DEFAULTS, features: { ...DEFAULTS.features, orders: "admin" } }) },
+    market: { prices: async (m: string[]) => new Map(o.price === null ? [] : m.map((x) => [x, o.price ?? 2])) },
+    db: {
+      query: async (sql: string, a: any[] = []) => {
+        if (/FROM vaults WHERE address/.test(sql)) return { rows: [{ address: a[0], user_id: 1 }] };
+        if (/FROM order_keys WHERE pubkey/.test(sql)) return { rows: o.trusted === false ? [] : [{ "?column?": 1 }] };
+        if (/count\(\*\)/.test(sql)) return { rows: [{ n: o.active ?? 0 }] };
+        if (/^\s*INSERT INTO orders/.test(sql)) { inserted.push(a); return { rows: [], rowCount: 1 }; }
+        if (/INSERT INTO order_keys/.test(sql)) { inserted.push(a); return { rows: [], rowCount: 1 }; }
+        if (/SELECT \* FROM orders WHERE id/.test(sql)) {
+          const x = inserted.at(-1)!;
+          return { rows: [{ id: x[0], user_id: x[1], vault: x[2], session_key: x[3], mint: x[4], kind: x[5], amount: x[6], sell_bps: x[7], trigger_price: x[8], trail_bps: x[9], peak_price: x[10], ref_price: x[11], slippage_bps: x[12], group_id: x[13], status: "active", attempts: 0, next_try_at: null, error: null, signature: null, fill_price: null, in_amount: null, out_amount: null, expires_at: x[14], created_at: new Date() }] };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    },
+  };
+  return { c, inserted };
+}
+const U = { id: 1, did: "d", wallet: null, wallets: [], betaTier: null };
+const base = () => ({ vault: pk().toBase58(), sessionKey: pk().toBase58(), mint: pk().toBase58(), slippageBps: 300 });
+
+test("orders API: create checks the key's rules up front with readable reasons", async () => {
+  let x = ordersCtx({ trusted: false });
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "take_profit", triggerPct: 50 }), (e: any) => e.code === "key_missing");
+  x = ordersCtx({ mints: [pk()] });
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "take_profit", triggerPct: 50 }), (e: any) => e.details.rule === "token_not_allowed");
+  x = ordersCtx({ perTrade: 100n });
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "limit_buy", amount: "101", triggerPrice: 1 }), (e: any) => e.details.rule === "per_trade_limit");
+  x = ordersCtx({ maxSlip: 100 });
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "stop_loss", triggerPct: 10 }), (e: any) => e.details.rule === "slippage");
+  x = ordersCtx({ expiresAt: Math.floor(Date.now() / 1000) - 1 });
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "stop_loss", triggerPct: 10 }), (e: any) => e.details.rule === "expired");
+  x = ordersCtx({ price: null });
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "trailing_stop", trailBps: 1000 }), (e: any) => e.code === "no_price");
+  x = ordersCtx({ active: Orders.MAX_ACTIVE_PER_USER });
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "stop_loss", triggerPct: 10 }), (e: any) => e.code === "limit");
+  x = ordersCtx();
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "trailing_stop", trailBps: 10 }), /0.5%/);
+  await assert.rejects(Orders.create(x.c, U, { ...base(), kind: "limit_buy", triggerPrice: 1 }), /> 0/);
+  await assert.rejects(Orders.create(x.c, U, { ...base(), mint: WSOL_MINT.toBase58(), kind: "stop_loss", triggerPct: 1 }), /other than SOL/);
+});
+
+test("orders API: create stores the resolved trigger, sells the whole holding by default, never outlives the key", async () => {
+  const keyExp = Math.floor(Date.now() / 1000) + 3600;
+  const x = ordersCtx({ price: 2, expiresAt: keyExp });
+  const v = await Orders.create(x.c, U, { ...base(), kind: "stop_loss", triggerPct: 25 });
+  assert.equal(v.status, "active");
+  assert.equal(v.triggerPrice, 1.5);
+  assert.equal(v.sellBps, 10_000);
+  assert.equal(v.amount, null);
+  assert.ok(new Date(v.expiresAt).getTime() <= keyExp * 1000, "capped by the key's expiry");
+  const t = await Orders.create(x.c, U, { ...base(), kind: "trailing_stop", trailBps: 1000 });
+  assert.equal(t.peakPrice, 2);
+  assert.ok(Math.abs(t.stopPrice! - 1.8) < 1e-12);
+  const b = await Orders.create(x.c, U, { ...base(), kind: "limit_buy", amount: "5000", triggerPrice: 1.1 });
+  assert.equal(b.side, "buy");
+  assert.equal(b.amount, "5000");
+});
+
+test("orders API: trusting a key seals it (no plaintext reaches the DB); refused without a master key", async () => {
+  const kp = Keypair.generate();
+  const x = ordersCtx();
+  const prev = process.env.ORDERS_MASTER_KEY;
+  try {
+    delete process.env.ORDERS_MASTER_KEY;
+    await assert.rejects(Orders.trustKey(x.c, U, { vault: pk().toBase58(), secret: bs58.encode(kp.secretKey) }), (e: any) => e.code === "not_configured");
+    process.env.ORDERS_MASTER_KEY = "ab".repeat(32);
+    const vault = pk().toBase58();
+    const r = await Orders.trustKey(x.c, U, { vault, secret: bs58.encode(kp.secretKey) });
+    assert.equal(r.key, kp.publicKey.toBase58());
+    const row = x.inserted.at(-1)!;
+    const seedHex = Buffer.from(kp.secretKey.slice(0, 32)).toString("hex");
+    assert.ok(!JSON.stringify(row).includes(seedHex) && !JSON.stringify(row).includes(bs58.encode(kp.secretKey.slice(0, 32))));
+    assert.deepEqual(Buffer.from(Orders.openSeed(Orders.masterKey(process.env.ORDERS_MASTER_KEY)!, vault, r.key, { iv: row[3], ct: row[4] })), Buffer.from(kp.secretKey.slice(0, 32)));
+  } finally { if (prev === undefined) delete process.env.ORDERS_MASTER_KEY; else process.env.ORDERS_MASTER_KEY = prev; }
+});

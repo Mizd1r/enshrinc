@@ -27,7 +27,7 @@ export interface Settings {
   };
   routes: { jupiter: boolean; pumpfun: boolean; pumpswap: boolean };
   pause: { trading: boolean; deposits: boolean }; // SHRINCS withdrawals are never paused
-  features: { launch: FlagState; lend: FlagState; stealth: FlagState };
+  features: { launch: FlagState; lend: FlagState; stealth: FlagState; orders: FlagState };
   swap: { maxQuoteAgeSec: number; maxPriceImpactPct: number };
   launch: { buybackPct: number }; // Enshrinc Launch: share of creator fees that buys back and burns $ENSHRINC
   alerts: {
@@ -40,7 +40,7 @@ export interface Settings {
 }
 
 export const SETTINGS_KEYS = ["token", "beta", "tiers", "relayer", "routes", "pause", "features", "swap", "launch", "alerts"] as const;
-export const FEATURES = ["launch", "lend", "stealth"] as const;
+export const FEATURES = ["launch", "lend", "stealth", "orders"] as const;
 
 export const DEFAULTS: Settings = {
   token: { ca: null, symbol: "ENSHRINC" },
@@ -56,7 +56,7 @@ export const DEFAULTS: Settings = {
   },
   routes: { jupiter: true, pumpfun: true, pumpswap: true },
   pause: { trading: false, deposits: false },
-  features: { launch: "off", lend: "off", stealth: "off" },
+  features: { launch: "off", lend: "off", stealth: "off", orders: "off" },
   swap: { maxQuoteAgeSec: 30, maxPriceImpactPct: 25 },
   launch: { buybackPct: 30 },
   alerts: { telegramBotToken: "", telegramChatId: "", webhookUrl: "", errorsPer10Min: 20, txFailuresPer10Min: 5 },

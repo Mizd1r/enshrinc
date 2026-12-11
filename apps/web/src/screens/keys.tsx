@@ -1,6 +1,6 @@
 /* Session keys: list with live limits, tier limit, New key wizard with presets, Import key, Show /
    copy key, Revoke with SHRINCS, Quick revoke with the Privy guardian. */
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   RiAddLine, RiAlarmWarningLine, RiCheckLine, RiCloseCircleLine, RiDownload2Line, RiExternalLinkLine, RiEyeLine, RiEyeOffLine, RiFileCopyLine, RiFlashlightLine,
   RiKey2Line, RiSettings3Line, RiShieldCheckLine, RiShieldFlashLine, RiTimeLine,
@@ -26,6 +26,7 @@ import { go } from "../lib/router.ts";
 import { useTokens } from "../lib/tokens.ts";
 import { useSessions, ROUTE_BITS, routeList } from "../lib/useSessions.ts";
 import { Callout, CopyText, Empty, PageHead, Panel, Row, Tray, copy } from "../ui/kit.tsx";
+const TrustedKeys = lazy(() => import("./orders.tsx").then((m) => ({ default: m.TrustedKeys })));
 
 const isSafe = (s: Session) => s.rules.mode === "allowlist";
 
@@ -333,6 +334,7 @@ export default function Keys() {
         </div>
         <p className="mb-4 px-1 text-body-regular text-text-secondary">A session key trades inside your wallet under the rules you sign with SHRINCS. It holds 0 SOL, Enshrinc pays network fees, and it can never withdraw, create keys or change rules.</p>
         {err && <Callout tone="error" className="mb-4">{err}</Callout>}
+        {!!w.cfg.features.orders && <Suspense fallback={null}><div className="mb-4"><TrustedKeys /></div></Suspense>}
         {!items ? <Skeleton className="h-[420px] rounded-[28px]" /> : items.length === 0 ? (
           <Tray><div className="rounded-[20px] bg-app-tile"><Empty icon={RiKey2Line} title="No session keys yet" text="Create one to trade without signing every trade. Pick Safe if you only swap SOL and USDC." action={<Button leadingIcon={RiAddLine} disabled={!w.key} title={newTitle} onClick={() => setModal("new")}>New key</Button>} /></div></Tray>
         ) : (

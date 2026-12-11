@@ -1,5 +1,5 @@
 /* History: every operation with its transaction, filter by type and session key, Load more, CSV. */
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { RiDownload2Line, RiExternalLinkLine, RiInboxLine } from "@remixicon/react";
 import { cx } from "@/utils/cx";
 import { Select, SelectItem } from "@/components/base/select/select";
@@ -13,6 +13,7 @@ import { useTokens } from "../lib/tokens.ts";
 import { KIND_ICON, KIND_TONE, download, eventAmount, eventDetail, eventSym, eventTitle, eventsCsv } from "../lib/events.ts";
 import { Callout, Empty, PageHead, Panel, Tray, usePoll } from "../ui/kit.tsx";
 
+const OrdersList = lazy(() => import("./orders.tsx").then((m) => ({ default: m.OrdersList })));
 const KINDS: [string, string][] = [["", "All"], ["deposit", "Deposits"], ["withdraw", "Withdrawals"], ["swap", "Trades"], ["session_create", "Keys"], ["rejected", "Rejected"]];
 
 export default function History() {
@@ -27,6 +28,7 @@ export default function History() {
   useEffect(() => { setItems(null); setNext(null); }, [v, kind]);
   // refresh the newest page; older pages loaded with "Load more" stay as they are
   usePoll(() => {
+    if (kind === "orders") return;
     api.history(v, { limit: 50, kind: kind || undefined }).then((r) => {
       setItems((p) => {
         if (!p || p.length <= 50) { setNext(r.next); return r.items; }
@@ -53,7 +55,7 @@ export default function History() {
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <div className="max-w-full overflow-x-auto">
               <SegmentedControl aria-label="Type" selectedKeys={[kind || "all"]} onSelectionChange={(k) => { const x = [...k][0]; if (x !== undefined) setKind(x === "all" ? "" : String(x)); }}>
-                {KINDS.map(([k, l]) => <SegmentedControlItem key={k || "all"} id={k || "all"}>{l}</SegmentedControlItem>)}
+                {[...KINDS, ...(w.cfg.features.orders ? [["orders", "Orders"] as [string, string]] : [])].map(([k, l]) => <SegmentedControlItem key={k || "all"} id={k || "all"}>{l}</SegmentedControlItem>)}
               </SegmentedControl>
             </div>
             {keys.length > 0 && (
@@ -62,6 +64,7 @@ export default function History() {
               </Select>
             )}
           </div>
+          {kind === "orders" ? <Suspense fallback={<Skeleton className="h-60" />}><OrdersList which="done" title="Filled, cancelled and failed orders" /></Suspense> : <>
           {err && <Callout tone="error" className="mb-4">{err}</Callout>}
           <div className="overflow-x-auto rounded-[20px] bg-app-tile">
             {!items ? <Skeleton className="h-60" /> : shown.length === 0 ? <Empty icon={RiInboxLine} title="Nothing here yet." /> : (
@@ -105,6 +108,7 @@ export default function History() {
               <Button variant="secondary" className="h-11 rounded-full px-6" disabled={busy} onClick={() => void more()}>{busy ? "Loading…" : "Load more"}</Button>
             </div>
           )}
+          </>}
         </Tray>
       </Panel>
     </div>

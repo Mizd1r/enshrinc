@@ -18,6 +18,7 @@ import * as W from "./swap.ts";
 import * as L from "./launch.ts";
 import * as Lend from "./lend.ts";
 import * as St from "./stealth.ts";
+import * as Ord from "./orders.ts";
 import { requireFeature } from "./admin.ts";
 import { tokenChart, CHART_RANGES, type ChartRange } from "./chart.ts";
 import { WSOL_MINT } from "../../../packages/enshrinc-sdk/src/index.ts";
@@ -42,7 +43,7 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
         description: [
           "Backend for the Enshrinc web app: SHRINCS wallet (vault) creation, owner actions signed by SHRINCS in the browser, session-key trading through the relayer, balances, history, tiers.",
           "",
-          "Security model: funds move only with a SHRINCS signature (built and signed in the browser) or a session-key swap whose result returns to the same vault; the on-chain program enforces both. This API is a courier and fee payer: it never holds a key that can move user funds.",
+          "Security model: funds move only with a SHRINCS signature (built and signed in the browser) or a session-key swap whose result returns to the same vault; the on-chain program enforces both. This API is a courier and fee payer: it never holds a key that can move funds out of a vault (session keys a user trusts to it for limit/TP/SL orders can only trade inside the vault under their on-chain rules).",
           "",
           "Auth: `Authorization: Bearer <Privy access token>`. Amounts are decimal strings in base units (lamports / raw token units).",
           "",
@@ -458,6 +459,29 @@ export async function buildApp(c: Ctx, opts: { logger?: boolean; redis?: unknown
     async (req) => St.toggle(c, await auth(req), req.body as any));
   app.post("/v1/stealth/gather", { onRequest: stealthOn, schema: SH("Move everything (or one token) from the sub-wallets back into the vault; relayer pays", { body: strict({ vault: b58(), mint: b58() }, ["vault"]) }) },
     async (req) => St.gather(c, await auth(req), req.body as any));
+
+  // ---------------- Limit / TP / SL orders (hidden update) ----------------
+  const ordersOn = (req: FastifyRequest) => requireFeature(c, req, "orders");
+  const OH = (summary: string, extra: Record<string, unknown> = {}) => ({ hide: true, tags: ["orders"], security: sec, summary, response: { 200: any, ...errors }, ...extra });
+  app.get("/v1/orders/keys/:address", { onRequest: ordersOn, schema: OH("Session keys of this vault the server may use to fill orders", { params: vaultParam }) },
+    async (req) => Ord.trustedKeys(c, await auth(req), (req.params as any).address));
+  app.post("/v1/orders/keys", { onRequest: ordersOn, schema: OH("Trust a session key to the server (sealed at rest) so orders fill while the app is closed; it still trades only under its on-chain rules", { body: strict({ vault: b58(), secret: str("base58 session key (64-byte export format)", { maxLength: 100 }) }, ["vault", "secret"]) }) },
+    async (req) => Ord.trustKey(c, await auth(req), req.body as any));
+  app.post("/v1/orders/keys/forget", { onRequest: ordersOn, schema: OH("Remove a trusted key from the server; its active orders are cancelled", { body: strict({ vault: b58(), key: b58() }, ["vault", "key"]) }) },
+    async (req) => Ord.forgetKey(c, await auth(req), req.body as any));
+  app.get("/v1/orders/list/:address", { onRequest: ordersOn, schema: OH("Orders of a vault: active (default) or done (filled, cancelled, failed, expired)", { params: vaultParam, querystring: strict({ status: str("", { enum: ["active", "done"] }) }) }) },
+    async (req) => Ord.list(c, await auth(req), (req.params as any).address, (req.query as any).status ?? "active"));
+  app.post("/v1/orders", {
+    onRequest: ordersOn,
+    schema: OH("Place an order. limit_buy: buy `amount` lamports when price <= trigger. take_profit / stop_loss: sell `amount` raw units or `sellBps` of the holding when price >= / <= trigger. trailing_stop: sell when price falls `trailBps` from its peak. Trigger: `triggerPrice` (USD) or `triggerPct` from the current price.", {
+      body: strict({
+        vault: b58(), sessionKey: b58(), mint: b58(), kind: str("", { enum: [...Ord.KINDS] }), amount: u64s(), sellBps: int(), triggerPrice: num(), triggerPct: num(), trailBps: int(),
+        slippageBps: int(), expiresInSec: int(), ocoWith: str("id of an active sell order of the same token: the first to fill cancels the other"),
+      }, ["vault", "sessionKey", "mint", "kind", "slippageBps"]),
+    }),
+  }, async (req) => Ord.create(c, await auth(req), req.body as any));
+  app.post("/v1/orders/:id/cancel", { onRequest: ordersOn, schema: OH("Cancel an active order", { params: strict({ id: str() }, ["id"]) }) },
+    async (req) => Ord.cancel(c, await auth(req), (req.params as any).id));
 
   // ---------------- hooks ----------------
   app.post("/v1/hooks/helius", { schema: { tags: ["hooks"], summary: "Helius webhook: re-index touched vaults", hide: true } }, async (req, reply) => {
