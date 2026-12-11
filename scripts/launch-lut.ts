@@ -8,10 +8,12 @@ import { lutAddresses } from "../apps/api/src/launch.ts";
 
 export async function createLaunchLut(conn: Connection, payer: Keypair, programId: PublicKey, treasury: PublicKey, freeze = true) {
   const addrs = await lutAddresses({ conn, programId, treasury });
-  const slot = await conn.getSlot("finalized");
+  const slot = (await conn.getSlot("finalized")) - 20; // a few slots back: some RPC nodes simulate behind the tip
   const [create, lut] = AddressLookupTableProgram.createLookupTable({ authority: payer.publicKey, payer: payer.publicKey, recentSlot: slot });
   const ext = AddressLookupTableProgram.extendLookupTable({ lookupTable: lut, authority: payer.publicKey, payer: payer.publicKey, addresses: addrs });
   await sendAndConfirmTransaction(conn, new Transaction().add(create, ext), [payer], { commitment: "confirmed" });
+  // the freeze may be simulated by a node that has not seen the table yet: wait until it is visible
+  for (let i = 0; i < 30 && !(await conn.getAccountInfo(lut, "confirmed")); i++) await new Promise((r) => setTimeout(r, 1000));
   if (freeze) await sendAndConfirmTransaction(conn, new Transaction().add(AddressLookupTableProgram.freezeLookupTable({ lookupTable: lut, authority: payer.publicKey })), [payer], { commitment: "confirmed" });
   // a table is usable one slot after its last extension
   const s0 = await conn.getSlot("confirmed");

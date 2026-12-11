@@ -68,7 +68,20 @@ solana-verify get-executable-hash programs/enshrinc/target/deploy/enshrinc.so
 solana-verify get-program-hash -u https://api.mainnet-beta.solana.com HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT
 ```
 
-After an upgrade, re-run `solana-verify verify-from-repo` (with `--remote`) for the new commit so the status stays green.
+After an upgrade, refresh the on-chain verification for the new public commit (the upgrade authority signs; the CLI
+needs a Solana CLI config file to exist), then queue OtterSec's remote check:
+
+```bash
+solana-verify verify-from-repo https://github.com/Mizd1r/enshrinc -y -u https://api.mainnet-beta.solana.com \
+  -k <upgrade-authority.json> --program-id HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT --library-name enshrinc \
+  --workspace-path programs/enshrinc --commit-hash <commit> --arch v3 \
+  --base-image solanafoundation/solana-verifiable-build:4.4.1
+solana-verify remote submit-job --program-id HQgoVyoAXh8VRtiNAJ1Q6n6vP3EEL8eZTqrDsjbXYHGT --uploader <upgrade-authority-pubkey>
+```
+
+Upgrades: `solana program write-buffer` + `solana program upgrade` (the CLI extends the program account first when the
+new build is larger). Check that the buffer content matches the build before `upgrade`, and close leftover buffers
+(`solana program show --buffers`, `solana program close <buffer>`).
 
 ## 2. Server packages
 
