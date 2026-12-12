@@ -171,6 +171,11 @@ pub fn process(program_id: &Address, accounts: &mut [AccountView], d: &[u8]) -> 
         ix::STEALTH_FUND => stealth_fund(program_id, a, rest),
         ix::STEALTH_COLLECT => stealth_collect(program_id, a, rest),
         ix::STEALTH_WITHDRAW => stealth_withdraw(program_id, a, rest),
+        ix::INHERIT_SET => inherit_set(program_id, a, rest),
+        ix::INHERIT_CANCEL => inherit_cancel(program_id, a),
+        ix::INHERIT_ALIVE => inherit_alive(program_id, a),
+        ix::INHERIT_PING => inherit_ping(program_id, a),
+        ix::INHERIT_CLAIM => inherit_claim(program_id, a, rest),
         _ => Err(e(err::BAD_INSTRUCTION)),
     }
 }
@@ -1447,4 +1452,168 @@ fn stealth_withdraw(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult
     ];
     let ix = InstructionView { program_id: tp.address(), data: &x, accounts: &metas };
     with_vault_signer(sub, |sg| invoke_signed(&ix, &[x4, mint, dest, sub], sg))
+}
+
+// ---------- Inheritance (dead man's switch) ----------
+//
+// The owner signs a plan with SHRINCS: heir, inactivity window (30-365 days), assets. Every
+// SHRINCS action moves the vault's nonce; the plan remembers the nonce it last saw and when.
+// Once the window has passed with no new nonce, anyone may move the planned assets of the
+// vault (and of its Stealth sub-wallets) to the heir. Only SHRINCS can set, change, cancel
+// or prolong the plan: session keys and the guardian can't. Nothing here reads `Config`, so
+// pause never blocks a claim.
+
+/// The vault's plan (must belong to `vault`).
+fn load_plan<'a>(pid: &Address, vault: &AccountView, plan: &'a AccountView) -> Result<&'a mut [u8], ProgramError> {
+    owned(plan, pid, DISC_INHERIT, inherit::LEN)?;
+    let p = data_mut(plan);
+    req!(rd_32(p, inherit::VAULT) == key(vault), err::BAD_ACCOUNT);
+    Ok(p)
+}
+
+/// The owner was active: remember the vault's current nonce and now.
+fn plan_touch(p: &mut [u8], vault: &AccountView) -> ProgramResult {
+    let nonce = rd_u64(data(vault), vault::NONCE);
+    p[inherit::SEEN_NONCE..inherit::SEEN_NONCE + 8].copy_from_slice(&nonce.to_le_bytes());
+    p[inherit::LAST_ACTIVE..inherit::LAST_ACTIVE + 8].copy_from_slice(&Clock::get()?.unix_timestamp.to_le_bytes());
+    Ok(())
+}
+
+/// A SHRINCS action happened since the plan last looked (and the plan isn't executing yet):
+/// restart the window from now. Returns whether it did.
+fn plan_refresh(p: &mut [u8], vault: &AccountView) -> Result<bool, ProgramError> {
+    if p[inherit::EXECUTING] != 0 || rd_u64(p, inherit::SEEN_NONCE) == rd_u64(data(vault), vault::NONCE) {
+        return Ok(false);
+    }
+    plan_touch(p, vault)?;
+    Ok(true)
+}
+
+/// SHRINCS-signed: create or replace the vault's plan (not once claims started). The plan's
+/// rent comes from the vault and goes back to it on cancel.
+/// [vault (w), sigbuf (w), authority (w), plan (w), system] data: plan blob (see `inherit`)
+fn inherit_set(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [vault, buf, authority, plan, _sys] = accs::<5>(a)?;
+    check_inherit_plan(d).ok_or(e(err::BAD_RULES))?;
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    let vk = *key(vault);
+    req!(d[..32] != vk && &d[..32] != key(plan).as_slice(), err::BAD_ACCOUNT);
+    if plan.owned_by(pid) {
+        let p = load_plan(pid, vault, plan)?;
+        req!(p[inherit::EXECUTING] == 0, err::INHERIT_EXECUTING);
+    } else {
+        let (addr, bump) = pda(&[SEED_INHERIT, &vk], pid)?;
+        req!(addr == *plan.address(), err::BAD_PDA);
+        req!(plan.data_len() == 0 && plan.owned_by(&Address::new_from_array(SYSTEM_PROGRAM)), err::BAD_ACCOUNT);
+        let b = [bump];
+        let seeds = [Seed::from(SEED_INHERIT), Seed::from(&vk), Seed::from(&b)];
+        // Same dance as mandate_create: direct move into the still-system-owned PDA, a
+        // 0-lamport system transfer so the next CPI sees both sides balanced, then allocate + assign.
+        let top = rent_min(inherit::LEN)?.saturating_sub(plan.lamports());
+        mv(vault, plan, top)?;
+        req!(vault.lamports() >= rent_min(vault::LEN)?, err::INSUFFICIENT_FUNDS);
+        sys_transfer(plan, vault, 0, &[Signer::from(&seeds)])?;
+        sys_space_owner(plan, inherit::LEN, pid.as_array(), &[Signer::from(&seeds)])?;
+        let p = data_mut(plan);
+        p[0] = DISC_INHERIT;
+        p[inherit::BUMP] = bump;
+        p[inherit::VAULT..inherit::VAULT + 32].copy_from_slice(&vk);
+        p[inherit::CREATED_AT..inherit::CREATED_AT + 8].copy_from_slice(&Clock::get()?.unix_timestamp.to_le_bytes());
+    }
+    authorize(pid, vault, buf, authority, action::INHERIT_SET, &[d])?;
+    let p = data_mut(plan);
+    p[inherit::MODE] = d[inherit::P_MODE];
+    p[inherit::N] = d[inherit::P_N];
+    p[inherit::DAYS..inherit::DAYS + 2].copy_from_slice(&d[inherit::P_DAYS..inherit::P_DAYS + 2]);
+    p[inherit::HEIR..inherit::HEIR + 32].copy_from_slice(&d[..32]);
+    p[inherit::ASSETS..inherit::LEN].fill(0);
+    p[inherit::ASSETS..inherit::ASSETS + d.len() - inherit::P_ASSETS].copy_from_slice(&d[inherit::P_ASSETS..]);
+    plan_touch(p, vault)
+}
+
+/// SHRINCS-signed: delete the plan (rent back to the vault). Not once claims started.
+/// [vault (w), sigbuf (w), authority (w), plan (w)]
+fn inherit_cancel(pid: &Address, a: &[AccountView]) -> ProgramResult {
+    let [vault, buf, authority, plan] = accs::<4>(a)?;
+    let p = load_plan(pid, vault, plan)?;
+    req!(p[inherit::EXECUTING] == 0, err::INHERIT_EXECUTING);
+    authorize(pid, vault, buf, authority, action::INHERIT_CANCEL, &[])?;
+    close(plan, vault)
+}
+
+/// SHRINCS-signed "I'm alive": restart the window now. [vault (w), sigbuf (w), authority (w), plan (w)]
+fn inherit_alive(pid: &Address, a: &[AccountView]) -> ProgramResult {
+    let [vault, buf, authority, plan] = accs::<4>(a)?;
+    let p = load_plan(pid, vault, plan)?;
+    req!(p[inherit::EXECUTING] == 0, err::INHERIT_EXECUTING);
+    authorize(pid, vault, buf, authority, action::INHERIT_ALIVE, &[])?;
+    plan_touch(p, vault)
+}
+
+/// Anyone: record SHRINCS activity the plan hasn't seen yet (restarts the window from now).
+/// [vault, plan (w)]
+fn inherit_ping(pid: &Address, a: &[AccountView]) -> ProgramResult {
+    let [vault, plan] = accs::<2>(a)?;
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    let p = load_plan(pid, vault, plan)?;
+    plan_refresh(p, vault)?;
+    Ok(())
+}
+
+/// Anyone, after the window: move one planned asset of the vault or of one of its Stealth
+/// sub-wallets (`source`) to the heir. If the owner signed anything since the plan last
+/// looked, this only restarts the window (and succeeds without paying out). Never paused.
+/// SOL: [vault (w), plan (w), source (w), heir (w)] data: 0. Everything above rent moves.
+/// Token: [vault (w), plan (w), source (w), dest (w, heir's token account), from (w, source's
+/// token account), mint, token_program, launch (w; only for vaults that launched a coin)]
+/// data: 1. The whole balance moves; Enshrinc Launch rules still apply.
+fn inherit_claim(pid: &Address, a: &[AccountView], d: &[u8]) -> ProgramResult {
+    let [vault, plan, source, dest] = accs::<4>(a)?;
+    req!(d.len() == 1 && d[0] <= inherit::CLAIM_TOKEN, err::BAD_INSTRUCTION);
+    owned(vault, pid, DISC_VAULT, vault::LEN)?;
+    let p = load_plan(pid, vault, plan)?;
+    if plan_refresh(p, vault)? {
+        return Ok(());
+    }
+    let now = Clock::get()?.unix_timestamp;
+    req!(now >= inherit_due_at(rd_u64(p, inherit::LAST_ACTIVE) as i64, rd_u16(p, inherit::DAYS)), err::INHERIT_NOT_DUE);
+    p[inherit::EXECUTING] = 1;
+    if source.address() != vault.address() {
+        load_sub(pid, vault, source)?;
+    }
+    let heir = *rd_32(p, inherit::HEIR);
+    let allowed = |m: &[u8; 32]| p[inherit::MODE] == inherit::MODE_ALL || (0..p[inherit::N] as usize).any(|i| rd_32(p, inherit::ASSETS + 32 * i) == m);
+    if d[0] == inherit::CLAIM_SOL {
+        req!(allowed(&WSOL_MINT), err::INHERIT_ASSET);
+        req!(*key(dest) == heir, err::BAD_ACCOUNT);
+        let amount = source.lamports().saturating_sub(rent_min(source.data_len())?);
+        return mv(source, dest, amount);
+    }
+    let [from, mint, tp] = accs::<3>(&a[4..])?;
+    let tpk = *key(tp);
+    req!((tpk == TOKEN_PROGRAM || tpk == TOKEN_2022_PROGRAM) && mint.owned_by(tp.address()) && mint.data_len() >= 82, err::BAD_MINT);
+    let m = *key(mint);
+    req!(allowed(&m), err::INHERIT_ASSET);
+    let amount = check_token_acc(from, &m, key(source))?;
+    {
+        let t = data(dest);
+        req!(dest.owned_by(tp.address()) && t.len() >= token_acc::LEN && *rd_32(t, token_acc::MINT) == m && *rd_32(t, token_acc::OWNER) == heir, err::BAD_ACCOUNT);
+    }
+    if launched(vault) {
+        launch_guard(pid, a.get(7).ok_or(ProgramError::NotEnoughAccountKeys)?, vault, mint, amount, true)?;
+    }
+    if amount == 0 {
+        return Ok(());
+    }
+    let mut x = [0u8; 10];
+    x[0] = 12; // TransferChecked
+    x[1..9].copy_from_slice(&amount.to_le_bytes());
+    x[9] = data(mint)[44];
+    let metas = [
+        InstructionAccount::writable(from.address()),
+        InstructionAccount::readonly(mint.address()),
+        InstructionAccount::writable(dest.address()),
+        InstructionAccount::readonly_signer(source.address()),
+    ];
+    with_vault_signer(source, |sg| token_cpi(tp, &x, &metas, &[from, mint, dest, source], sg))
 }

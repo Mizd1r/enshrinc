@@ -126,6 +126,12 @@ pub mod ix {
     pub const STEALTH_FUND: u8 = 23;
     pub const STEALTH_COLLECT: u8 = 24;
     pub const STEALTH_WITHDRAW: u8 = 25;
+    // Inheritance (dead man's switch)
+    pub const INHERIT_SET: u8 = 26;
+    pub const INHERIT_CANCEL: u8 = 27;
+    pub const INHERIT_ALIVE: u8 = 28;
+    pub const INHERIT_PING: u8 = 29;
+    pub const INHERIT_CLAIM: u8 = 30;
 }
 
 /// `SetConfig` field selector.
@@ -148,6 +154,12 @@ pub mod action {
     pub const STEALTH_WITHDRAW_SOL: u8 = 7;
     /// params: sub_wallet, mint, destination, amount u64
     pub const STEALTH_WITHDRAW_SPL: u8 = 8;
+    /// params: the plan blob (`inherit::P_*`): heir, days u16, mode u8, n u8, mints[n]
+    pub const INHERIT_SET: u8 = 9;
+    /// params: none
+    pub const INHERIT_CANCEL: u8 = 10;
+    /// params: none ("I'm alive")
+    pub const INHERIT_ALIVE: u8 = 11;
 }
 
 pub mod side {
@@ -166,6 +178,7 @@ pub const DISC_LAUNCH: u8 = 5;
 pub const DISC_LAUNCH_CFG: u8 = 6;
 pub const DISC_MANDATE: u8 = 7;
 pub const DISC_STEALTH: u8 = 8;
+pub const DISC_INHERIT: u8 = 9;
 
 // ---- PDA seeds ----
 pub const SEED_CONFIG: &[u8] = b"config";
@@ -179,6 +192,7 @@ pub const SEED_BUYBACK: &[u8] = b"buyback";
 pub const SEED_BUYBACK_WSOL: &[u8] = b"buyback_wsol";
 pub const SEED_MANDATE: &[u8] = b"mandate";
 pub const SEED_STEALTH: &[u8] = b"stealth";
+pub const SEED_INHERIT: &[u8] = b"inherit";
 
 /// Config: [disc, bump, paused, _pad5] admin(8..40) treasury(40..72) relayer(72..104)
 pub mod config {
@@ -364,6 +378,76 @@ pub mod stealth {
     pub const VAULT: usize = 8;
 }
 
+// ---------------- Inheritance (dead man's switch) ----------------
+
+/// Inactivity window bounds, days.
+pub const INHERIT_MIN_DAYS: u16 = 30;
+pub const INHERIT_MAX_DAYS: u16 = 365;
+
+/// Inheritance plan, PDA ["inherit", vault], set by a SHRINCS signature of the vault's key.
+/// [disc, bump, mode, n, executing, _pad, days u16] vault(8..40) heir(40..72)
+/// last_active i64 (72) seen_nonce u64 (80) created_at i64 (88) assets[MAX_MINTS][32] (96..352)
+///
+/// Activity = the vault's SHRINCS nonce moving (only a verified SHRINCS signature moves it;
+/// session keys and the guardian never do). `seen_nonce` is the nonce at `last_active`: when
+/// `inherit_ping` / `inherit_claim` find a newer nonce they set `last_active = now` instead of
+/// paying out. After `last_active + days` anyone may run `inherit_claim`; the first claim
+/// sets `executing` and from then on the plan can't be changed or cancelled.
+pub mod inherit {
+    pub const LEN: usize = 96 + 32 * super::MAX_MINTS;
+    pub const BUMP: usize = 1;
+    pub const MODE: usize = 2;
+    pub const N: usize = 3;
+    pub const EXECUTING: usize = 4;
+    pub const DAYS: usize = 6;
+    pub const VAULT: usize = 8;
+    pub const HEIR: usize = 40;
+    pub const LAST_ACTIVE: usize = 72;
+    pub const SEEN_NONCE: usize = 80;
+    pub const CREATED_AT: usize = 88;
+    pub const ASSETS: usize = 96;
+    /// Everything: SOL and every token of the vault (and of its Stealth sub-wallets).
+    pub const MODE_ALL: u8 = 0;
+    /// Only the listed assets; native SOL is listed as the wSOL mint.
+    pub const MODE_LIST: u8 = 1;
+    /// Signed plan blob: heir(32) days u16 mode u8 n u8 assets[n].
+    pub const P_DAYS: usize = 32;
+    pub const P_MODE: usize = 34;
+    pub const P_N: usize = 35;
+    pub const P_ASSETS: usize = 36;
+    pub const fn p_len(n: usize) -> usize {
+        P_ASSETS + 32 * n
+    }
+    /// `inherit_claim` kind byte.
+    pub const CLAIM_SOL: u8 = 0;
+    pub const CLAIM_TOKEN: u8 = 1;
+}
+
+/// Validate a signed plan blob; returns its exact length.
+pub fn check_inherit_plan(p: &[u8]) -> Option<usize> {
+    if p.len() < inherit::P_ASSETS {
+        return None;
+    }
+    let days = u16::from_le_bytes([p[inherit::P_DAYS], p[inherit::P_DAYS + 1]]);
+    let (mode, n) = (p[inherit::P_MODE], p[inherit::P_N] as usize);
+    let len = inherit::p_len(n);
+    let ok = (INHERIT_MIN_DAYS..=INHERIT_MAX_DAYS).contains(&days)
+        && p[..32] != [0u8; 32]
+        && n <= MAX_MINTS
+        && ((mode == inherit::MODE_ALL && n == 0) || (mode == inherit::MODE_LIST && n > 0))
+        && p.len() == len;
+    if ok {
+        Some(len)
+    } else {
+        None
+    }
+}
+
+/// Unix time from which `inherit_claim` pays out.
+pub fn inherit_due_at(last_active: i64, days: u16) -> i64 {
+    last_active.saturating_add(days as i64 * DAY)
+}
+
 /// SPL Token / Token-2022 account base layout.
 pub mod token_acc {
     pub const LEN: usize = 165;
@@ -427,6 +511,12 @@ pub mod err {
     pub const MANDATE_CLOSED: u32 = 40;
     /// Stealth is not switched on for this vault.
     pub const STEALTH_OFF: u32 = 41;
+    /// Inheritance: the inactivity window hasn't passed yet.
+    pub const INHERIT_NOT_DUE: u32 = 42;
+    /// Inheritance: the plan is being executed (claims started), it can't change any more.
+    pub const INHERIT_EXECUTING: u32 = 43;
+    /// Inheritance: this asset isn't part of the plan.
+    pub const INHERIT_ASSET: u32 = 44;
 }
 
 /// Vault id = sha256("enshrinc:vault:v1" ‖ pubkey ‖ guardian ‖ shape ‖ depth). Binding all
@@ -593,5 +683,25 @@ mod t {
         assert!(!venue_price_ok(side::SELL, sr, tr, out / 2, fair, 4_000));
         assert!(venue_price_ok(side::SELL, sr, tr, out / 2, fair, 5_000));
         assert!(!venue_price_ok(side::BUY, 0, tr, 1, 1, 10_000));
+    }
+    #[test]
+    fn inherit_plan_blob() {
+        let mut p = [0u8; 36 + 64];
+        p[0] = 7;
+        p[32..34].copy_from_slice(&30u16.to_le_bytes());
+        assert_eq!(check_inherit_plan(&p[..36]), Some(36));
+        p[32..34].copy_from_slice(&29u16.to_le_bytes());
+        assert_eq!(check_inherit_plan(&p[..36]), None);
+        p[32..34].copy_from_slice(&366u16.to_le_bytes());
+        assert_eq!(check_inherit_plan(&p[..36]), None);
+        p[32..34].copy_from_slice(&365u16.to_le_bytes());
+        p[34] = inherit::MODE_LIST;
+        assert_eq!(check_inherit_plan(&p[..36]), None);
+        p[35] = 2;
+        assert_eq!(check_inherit_plan(&p), Some(100));
+        assert_eq!(check_inherit_plan(&p[..68]), None);
+        p[0] = 0;
+        assert_eq!(check_inherit_plan(&p), None);
+        assert_eq!(inherit_due_at(1_000, 30), 1_000 + 30 * DAY);
     }
 }
